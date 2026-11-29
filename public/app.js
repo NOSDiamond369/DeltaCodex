@@ -1,143 +1,42 @@
-const $ = selector => document.querySelector(selector);
-const state = {
-  token: sessionStorage.getItem('codexRemoteToken') || '',
-  ws: null,
-  seq: 1,
-  pending: new Map(),
-  connected: false,
-  ready: false,
-  authenticated: false,
-  reconnectTimer: null,
-  threadId: localStorage.getItem('codexRemoteThread') || null,
-  restored: false,
-  turnId: null,
-  busy: false,
-  models: [],
-  modes: [],
-  files: [],
-  sentFiles: [],
-  eventBuffer: new Map(),
-  pendingChanges: new Map(),
-  activeApproval: null,
-  activeQuestion: null,
-  githubDeviceId: null,
-  githubPollTimer: null,
-  siwcPairCode: null,
-  providerPrompted: false
-};
+const $=s=>document.querySelector(s);
+const S={key:'',ws:null,seq:1,pending:new Map(),ready:false,auth:false,thread:localStorage.getItem('codexRemoteThread'),turn:null,busy:false,models:[],modes:[],files:[],sent:[],bubbles:new Map(),changes:new Map(),approval:null,question:null,githubId:null,githubTimer:null,pair:null,retry:null};
+const api=async(url,opt={})=>{const r=await fetch(url,{...opt,headers:{Authorization:`Bearer ${S.key}`,...(opt.headers||{})}});if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||r.statusText);return r.status===204?null:r.json()};
+const toast=m=>{const e=$('#toast');e.textContent=m;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),3000)};
+function login(show){$('#login').classList.toggle('hidden',!show)}
+function busy(v){S.busy=v;$('#send').disabled=v;$('#stop').classList.toggle('hidden',!v);$('#send').textContent=v?'…':'↑'}
+function status(v){$('#connectionLabel').textContent=v?'Server online':'Connecting…';$('#connectionDot').classList.toggle('ready',v)}
+function rpc(method,params={},ms=120000){return new Promise((resolve,reject)=>{if(S.ws?.readyState!==WebSocket.OPEN||!S.auth)return reject(Error('Codex is not connected'));const id=S.seq++,t=setTimeout(()=>{S.pending.delete(id);reject(Error(`${method} timed out`))},ms);S.pending.set(id,{resolve:x=>{clearTimeout(t);resolve(x)},reject:e=>{clearTimeout(t);reject(e)}});S.ws.send(JSON.stringify({method,params,requestId:id}))})}
+function connect(){if(!S.key)return login(true);if(S.ws&&[0,1].includes(S.ws.readyState))return;const p=location.protocol==='https:'?'wss':'ws',w=new WebSocket(`${p}://${location.host}/ws`);S.ws=w;w.onopen=()=>w.send(JSON.stringify({type:'auth',token:S.key}));w.onmessage=({data})=>{let m;try{m=JSON.parse(data)}catch{return}if(m.type==='authenticated'){S.auth=true;accounts();return}if(m.type==='rpc-result'||m.type==='rpc-error'){const x=S.pending.get(m.requestId);if(!x)return;S.pending.delete(m.requestId);m.type==='rpc-error'?x.reject(Error(m.error)):x.resolve(m.result);return}if(m.type==='status'){S.ready=!!m.ready;status(S.ready);if(S.ready){models();history();if(S.thread)openThread(S.thread,true)}return}if(m.type==='event')event(m.method,m.params||{});if(m.type==='server-request')approval(m);if(m.type==='error')toast(m.error||'Codex error')};w.onclose=e=>{S.auth=S.ready=false;S.turn=null;busy(false);status(false);S.pending.forEach(x=>x.reject(Error('Connection closed')));S.pending.clear();if(e.code===4401){S.key='';login(true);toast('Workspace key rejected');return}if(S.key){clearTimeout(S.retry);S.retry=setTimeout(connect,2500)}};w.onerror=()=>status(false)}
+function add(role,text=''){ $('#welcome').classList.add('hidden');const row=document.createElement('div');row.className=`message ${role}`;const a=document.createElement('div');a.className='avatar';a.textContent=role==='user'?'Y':'C';const b=document.createElement('div');b.className='bubble';b.textContent=text;row.append(a,b);$('#messages').append(row);$('#messages').scrollTop=$('#messages').scrollHeight;return{row,b}}
+function clearChat(){$('#messages').replaceChildren();$('#welcome').classList.remove('hidden');S.bubbles.clear()}
+async function models(){try{const r=await rpc('model/list',{limit:100,includeHidden:false});S.models=r.data||[];const e=$('#model'),old=e.value;e.replaceChildren();S.models.filter(x=>!x.hidden).forEach(x=>e.add(new Option(x.displayName||x.model||x.id,x.model||x.id)));const m=S.models.find(x=>(x.model||x.id)===old)||S.models.find(x=>x.isDefault)||S.models.find(x=>!x.hidden);if(m)e.value=m.model||m.id;efforts()}catch(e){console.warn(e)}try{const r=await rpc('collaborationMode/list');S.modes=r.data||r.modes||[];$('#goal').replaceChildren(new Option('Default','default'));S.modes.forEach(x=>{const v=x.mode||x.id;if(v)$('#goal').add(new Option(x.name||x.displayName||v,v))})}catch{}}
+function efforts(){const m=S.models.find(x=>(x.model||x.id)===$('#model').value),e=$('#effort'),old=e.value;e.replaceChildren();(m?.supportedReasoningEfforts||[]).forEach(x=>{const v=x.reasoningEffort;if(v)e.add(new Option(v[0].toUpperCase()+v.slice(1),v))});if(!e.options.length)e.add(new Option('Default',''));e.value=[...e.options].some(x=>x.value===old)?old:(m?.defaultReasoningEffort||e.options[0].value)}
+async function history(){try{const r=await rpc('thread/list',{limit:50,sortKey:'updated_at',sortDirection:'desc',sourceKinds:['cli','vscode','appServer']}),list=$('#history'),items=r.data||r.threads||[];list.replaceChildren();if(!items.length){list.textContent='No conversations yet.';return}items.forEach(t=>{const b=document.createElement('button'),i=document.createElement('i'),s=document.createElement('span');b.className=`history-item${t.id===S.thread?' active':''}`;i.className='dot';s.textContent=t.name||t.preview||'Untitled conversation';b.append(i,s);b.onclick=()=>openThread(t.id);list.append(b)})}catch(e){console.warn(e)}}
+async function openThread(id,quiet=false){if(!id||(S.busy&&!quiet))return;try{await rpc('thread/resume',{threadId:id,excludeTurns:true});S.thread=id;localStorage.setItem('codexRemoteThread',id);clearChat();let c=null,turns=[];for(let n=0;n<20;n++){const r=await rpc('thread/turns/list',{threadId:id,limit:100,sortDirection:'asc',...(c?{cursor:c}:{})});turns.push(...(r.data||r.turns||[]));c=r.nextCursor||null;if(!c)break}for(const t of turns){const r=await rpc('thread/items/list',{threadId:id,turnId:t.id,limit:100,sortDirection:'asc'});for(const x of (r.data||r.items||[])){const i=x.item||x;if(i.type==='userMessage'){const text=(i.content||[]).filter(y=>y.type==='text').map(y=>y.text).join('\n');if(text)add('user',text)}if(i.type==='agentMessage'&&i.text)add('assistant',i.text)}}$('#crumb').textContent='Conversation';await history();$('#sidebar').classList.remove('open')}catch(e){if(!quiet)toast(e.message)}}
+function newChat(){if(S.busy)return toast('Stop the active turn first');S.thread=null;S.turn=null;localStorage.removeItem('codexRemoteThread');clearChat();$('#crumb').textContent='New conversation';history();$('#prompt').focus();$('#sidebar').classList.remove('open')}
+async function send(){const text=$('#prompt').value.trim();if(S.busy||(!text&&!S.files.length))return;if(!S.ready)return toast('Codex is not ready');let row;try{if(!S.thread){const r=await rpc('thread/start',{cwd:'/workspace',model:$('#model').value||undefined,serviceName:'deltacodex'});S.thread=r.thread?.id;if(!S.thread)throw Error('No thread ID returned');localStorage.setItem('codexRemoteThread',S.thread)}const input=[{type:'text',text:text||'Please inspect the attached files.'}];S.files.forEach(f=>{if(f.mime?.startsWith('image/'))input.push({type:'localImage',path:f.path});else input[0].text+=`\nAttached file: ${f.name}\nPath: ${f.path}`});const p={threadId:S.thread,input,cwd:'/workspace',approvalPolicy:'on-request',sandboxPolicy:{type:'workspaceWrite',writableRoots:['/workspace'],readOnlyAccess:{type:'restricted',includePlatformDefaults:true,readableRoots:['/workspace']},networkAccess:true}};if($('#model').value)p.model=$('#model').value;if($('#effort').value)p.effort=$('#effort').value;const m=S.modes.find(x=>(x.mode||x.id)===$('#goal').value);if(m?.mode)p.collaborationMode={mode:m.mode,settings:{model:$('#model').value,reasoning_effort:$('#effort').value||null,developer_instructions:null}};row=add('user',text+(S.files.length?`\n[${S.files.length} attachment(s)]`:''));busy(true);const r=await rpc('turn/start',p,60000);S.turn=r.turn?.id||null;S.sent=[...S.files];S.files=[];renderFiles();$('#prompt').value='';$('#prompt').style.height='auto';history()}catch(e){row?.row.remove();busy(false);toast(e.message)}}
+async function stop(){if(!S.thread||!S.turn)return toast('Waiting for active turn ID');try{await rpc('turn/interrupt',{threadId:S.thread,turnId:S.turn})}catch(e){toast(e.message)}}
+async function upload(files){if(S.files.length+files.length>12)return toast('Maximum 12 attachments');try{const f=new FormData();[...files].forEach(x=>f.append('files',x));const r=await api('/api/upload',{method:'POST',body:f});S.files.push(...(r.files||[]));renderFiles()}catch(e){toast(e.message)}finally{$('#fileInput').value=''}}
+function renderFiles(){const box=$('#attachments');box.replaceChildren();S.files.forEach(f=>{const chip=document.createElement('span'),b=document.createElement('button');chip.className='file-chip';chip.append(document.createTextNode(f.name));b.textContent='×';b.onclick=async()=>{S.files=S.files.filter(x=>x.id!==f.id);renderFiles();try{await api(`/api/upload/${encodeURIComponent(f.id)}`,{method:'DELETE'})}catch{}};chip.append(b);box.append(chip)})}
+async function cleanup(){const files=S.sent.splice(0);await Promise.allSettled(files.map(f=>api(`/api/upload/${encodeURIComponent(f.id)}`,{method:'DELETE'})))}
+function event(method,p){if(method==='serverRequest/resolved'){if(S.approval?.id===p.requestId)closeApproval();if(S.question?.id===p.requestId)closeQuestion();return}const tid=p.threadId||p.turn?.threadId||p.item?.threadId;if(tid&&S.thread&&tid!==S.thread)return;if(method==='item/started'&&p.item?.type==='fileChange')S.changes.set(p.item.id,p.item.changes||[]);if(method==='item/agentMessage/delta'){let x=S.bubbles.get(p.itemId);if(!x){x=add('assistant');S.bubbles.set(p.itemId,x)}x.b.textContent+=p.delta||''}if(method==='item/completed'){const i=p.item||{};S.changes.delete(i.id);if(i.type==='agentMessage'&&i.text){let x=S.bubbles.get(i.id)||add('assistant');x.b.textContent=i.text;S.bubbles.delete(i.id)}}if(method==='turn/started')S.turn=p.turn?.id||S.turn;if(method==='turn/completed'){S.turn=null;busy(false);if(p.turn?.status==='failed')toast(p.turn.error?.message||'Codex turn failed');cleanup();history()}if(method==='account/updated'||method==='account/login/completed'){accounts();models()}if(method==='error')toast(p.error?.message||'Codex error')}
+function respond(id,result){if(S.ws?.readyState===WebSocket.OPEN)S.ws.send(JSON.stringify({respondToServerRequest:id,result}))}
+function approval(r){const p=r.params||{},m=r.method||'';if(m==='item/tool/requestUserInput')return questions(r);if(!['item/fileChange/requestApproval','item/commandExecution/requestApproval'].includes(m)){respond(r.id,{decision:'decline'});return toast(`Declined unsupported request: ${m}`)}S.approval={id:r.id};$('#approvalTitle').textContent=m.includes('fileChange')?'Approve file changes?':'Approve command execution?';$('#approvalReason').textContent=p.reason||'Codex requests permission';$('#approvalDetail').textContent=p.command||(S.changes.get(p.itemId)||[]).map(x=>`${x.path}\n${x.diff||''}`).join('\n\n').slice(0,12000)||`Workspace: ${p.cwd||'/workspace'}`;$('#approvalModal').classList.remove('hidden')}
+function closeApproval(){S.approval=null;$('#approvalModal').classList.add('hidden')}
+function questions(r){S.question={id:r.id};const box=$('#questionFields');box.replaceChildren();(r.params?.questions||[]).slice(0,3).forEach((q,n)=>{const section=document.createElement('section'),h=document.createElement('strong'),p=document.createElement('p');section.className='question-block';section.dataset.id=q.id;h.textContent=q.header||`Question ${n+1}`;p.textContent=q.question||'Please answer';section.append(h,p);if(q.options?.length)q.options.forEach((o,i)=>{const l=document.createElement('label'),radio=document.createElement('input'),span=document.createElement('span');radio.type='radio';radio.name=`q${n}`;radio.value=o.value;radio.checked=!i;span.textContent=o.label||o.value;l.append(radio,span);section.append(l)});else{const t=document.createElement('textarea');t.dataset.free='1';section.append(t)}box.append(section)});$('#questionModal').classList.remove('hidden')}
+function closeQuestion(){S.question=null;$('#questionModal').classList.add('hidden')}
+function submitQuestions(skip){if(!S.question)return;const answers={};if(!skip)$('#questionFields').querySelectorAll('.question-block').forEach(b=>{const x=b.querySelector('input:checked'),t=b.querySelector('[data-free]');answers[b.dataset.id]={selected:x?[x.value]:[],...(t?{other:t.value.trim()||null}:{})}});respond(S.question.id,{answers});closeQuestion()}
+async function accounts(){try{const a=await api('/api/siwc/status'),ok=!!a.connected;$('#account').textContent=ok?(a.account?.email||'ChatGPT connected'):'Codex offline';$('#codexStatus').textContent=ok?(a.codexReady?'Connected':'Connected · starting'):'Not connected';$('#connectCodex').textContent=ok?'Disconnect':'Continue with ChatGPT';if(ok)$('#devicePanel').classList.add('hidden')}catch{}try{const g=await api('/api/github/status');$('#githubStatus').textContent=g.connected?`Connected as @${g.account?.login||'GitHub user'}`:'Not connected';$('#connectGithub').textContent=g.connected?'Disconnect':'Connect'}catch{}$('#connectionCount').textContent=`${Number($('#codexStatus').textContent!=='Not connected')+Number($('#githubStatus').textContent!=='Not connected')}/2`}
+function providers(){$('#providerModal').classList.remove('hidden');accounts()}
+async function codexLogin(){if($('#codexStatus').textContent!=='Not connected'){try{const r=await api('/api/siwc/disconnect',{method:'POST'});await accounts();toast(r.revocationConfirmed?'Session revoked':'Local session cleared; remote revocation unconfirmed')}catch(e){toast(e.message)}return}try{const r=await api('/api/siwc/pair/create',{method:'POST'});S.pair=r.pairCode;$('#deviceProvider').textContent='SIGN IN WITH CHATGPT';$('#deviceLink').href='https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms';$('#deviceCode').textContent=r.pairCode;$('#siwcCommand').textContent=`node scripts/siwc-login.mjs --server ${location.origin}`;$('#deviceStatus').textContent='Run the local helper on a computer with this repository. It opens official sign-in and transfers the validated session over HTTPS. Code expires in 10 minutes.';$('#copyDeviceCode').textContent='Copy helper command';$('#copyPairCode').classList.remove('hidden');$('#devicePanel').classList.remove('hidden')}catch(e){toast(e.message)}}
+async function githubLogin(){try{const r=await api('/api/github/device',{method:'POST'});S.githubId=r.id;$('#deviceProvider').textContent='GITHUB DEVICE SIGN-IN';$('#deviceLink').href=r.verificationUri;$('#deviceCode').textContent=r.userCode;$('#deviceStatus').textContent='Waiting for GitHub authorization. This connection requests the repo scope. Once connected, Codex Git commands can read and write repositories your GitHub account can access. Disconnect clears the in-memory token; revoke the OAuth grant in GitHub Settings to fully revoke access.';$('#copyPairCode').classList.add('hidden');$('#copyDeviceCode').textContent='Copy code';$('#devicePanel').classList.remove('hidden');clearInterval(S.githubTimer);S.githubTimer=setInterval(pollGithub,Math.max(5000,r.interval*1000))}catch(e){toast(e.message)}}
+async function pollGithub(){if(!S.githubId)return;try{const r=await api('/api/github/poll',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:S.githubId})});if(r.status==='connected'){clearInterval(S.githubTimer);S.githubId=null;$('#devicePanel').classList.add('hidden');accounts();toast('GitHub connected')}if(r.status==='failed'){clearInterval(S.githubTimer);S.githubId=null;$('#deviceStatus').textContent=r.error||'Authorization failed'}}catch(e){clearInterval(S.githubTimer);S.githubId=null;$('#deviceStatus').textContent=e.message}}
+async function githubDisconnect(){try{await api('/api/github/disconnect',{method:'POST'});accounts();toast('GitHub disconnected')}catch(e){toast(e.message)}}
 
-function toast(message) {
-  const element = $('#toast');
-  element.textContent = message;
-  element.classList.add('show');
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => element.classList.remove('show'), 3200);
-}
-function authHeaders() { return { Authorization: `Bearer ${state.token}` }; }
-async function api(url, options = {}) {
-  const response = await fetch(url, { ...options, headers: { ...authHeaders(), ...(options.headers || {}) } });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(body.error || response.statusText || `HTTP ${response.status}`);
-  }
-  if (response.status === 204) return null;
-  return response.json();
-}
-function showLogin() { $('#login').classList.remove('hidden'); }
-function hideLogin() { $('#login').classList.add('hidden'); }
-function setConnection(ready) {
-  $('#connectionLabel').textContent = ready ? 'Server online' : state.connected ? 'Starting server…' : 'Reconnecting…';
-  $('#connectionDot').classList.toggle('ready', Boolean(ready));
-}
-function scheduleReconnect() {
-  if (state.reconnectTimer || !state.token) return;
-  state.reconnectTimer = setTimeout(() => {
-    state.reconnectTimer = null;
-    connect();
-  }, 2500);
-}
-function connect() {
-  if (!state.token) { showLogin(); return; }
-  if (state.ws && [WebSocket.CONNECTING, WebSocket.OPEN].includes(state.ws.readyState)) return;
-  const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${protocol}://${location.host}/ws`);
-  state.ws = ws;
-  ws.onopen = () => {
-    state.connected = true;
-    ws.send(JSON.stringify({ type: 'auth', token: state.token }));
-    setConnection(false);
-  };
-  ws.onmessage = event => {
-    let message;
-    try { message = JSON.parse(event.data); } catch { return; }
-    if (message.type === 'authenticated') {
-      state.authenticated = true;
-      checkAccount();
-      return;
-    }
-    if (message.type === 'provider-status') { checkAccount(); return; }
-    if (message.type === 'rpc-result' || message.type === 'rpc-error') {
-      const pending = state.pending.get(message.requestId);
-      if (!pending) return;
-      state.pending.delete(message.requestId);
-      message.type === 'rpc-error' ? pending.reject(new Error(message.error)) : pending.resolve(message.result);
-      return;
-    }
-    if (message.type === 'status') {
-      state.ready = Boolean(message.ready);
-      setConnection(state.ready);
-      if (state.ready) {
-        loadModels();
-        loadHistory();
-        checkAccount();
-        if (!state.restored) { state.restored = true; restoreLastThread(); }
-      }
-      return;
-    }
-    if (message.type === 'server-request') { showApproval(message); return; }
-    if (message.type === 'event') { handleEvent(message.method, message.params || {}); return; }
-    if (message.type === 'error') toast(message.error || 'Codex error');
-    if (message.type === 'diagnostic') console.debug('[Codex]', message.text);
-  };
-  ws.onclose = event => {
-    state.connected = false;
-    state.authenticated = false;
-    state.ready = false;
-    state.restored = false;
-    state.busy = false;
-    state.turnId = null;
-    setBusy(false);
-    setConnection(false);
-    for (const pending of state.pending.values()) pending.reject(new Error('Connection closed'));
-    state.pending.clear();
-    if (event.code === 4401) {
-      state.token = '';
-      sessionStorage.removeItem('codexRemoteToken');
-      showLogin();
-      toast('Access token rejected. Please sign in again.');
-      return;
-    }
-    scheduleReconnect();
-  };
-  ws.onerror = () => setConnection(false);
-}
-function rpc(method, params = {}, timeoutMs = 120000) {
-  return new Promise((resolve, reject) => {
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.authenticated) {
-      reject(new Error('Not connected to Codex Remote'));
-      return;
-    }
-    const requestId = state.seq++;
-    const timer = setTimeout(() => {
-      state.pending.delete(requestId);
-      reject(new Error(`${method} timed out`));
-    }, timeoutMs);
-    state.pending.set(requestId, {
-      resolve: value => { clearTimeout(timer); resolve(value); },
-      reject: error => { clearTimeout(timer); reject(error); }
-    });
-    state.ws.send(JSON.stringify({ method, params, requestId }));
-  });
-}
-
-async function checkAccou
+$('#saveToken').onclick=()=>{const k=$('#token').value.trim();if(!k)return;S.key=k;$('#token').value='';login(false);connect()};$('#token').onkeydown=e=>{if(e.key==='Enter')$('#saveToken').click()};
+$('#newChat').onclick=newChat;$('#send').onclick=send;$('#stop').onclick=stop;$('#attach').onclick=()=>$('#fileInput').click();$('#fileInput').onchange=e=>upload(e.target.files);$('#model').onchange=efforts;
+$('#connections').onclick=providers;$('#topConnections').onclick=providers;$('#closeProviders').onclick=()=>$('#providerModal').classList.add('hidden');$('#connectCodex').onclick=codexLogin;$('#connectGithub').onclick=()=>$('#githubStatus').textContent==='Not connected'?githubLogin():githubDisconnect();
+$('#copyDeviceCode').onclick=async()=>{try{await navigator.clipboard.writeText($('#siwcCommand').textContent||$('#deviceCode').textContent);toast('Copied')}catch{toast('Select and copy the text')}};$('#copyPairCode').onclick=async()=>{if(S.pair)try{await navigator.clipboard.writeText(S.pair);toast('Pairing code copied')}catch{toast('Select and copy the code')}};
+$('#openSidebar').onclick=()=>$('#sidebar').classList.add('open');$('#closeSidebar').onclick=()=>$('#sidebar').classList.remove('open');$('#approvalAccept').onclick=()=>{if(S.approval)respond(S.approval.id,{decision:'accept'});closeApproval()};$('#approvalDeny').onclick=()=>{if(S.approval)respond(S.approval.id,{decision:'decline'});closeApproval()};$('#questionSubmit').onclick=()=>submitQuestions(false);$('#questionCancel').onclick=()=>submitQuestions(true);
+$('#logout').onclick=()=>{S.key='';clearTimeout(S.retry);S.ws?.close();login(true)};$('#prompt').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};$('#prompt').oninput=e=>{e.target.style.height='auto';e.target.style.height=`${Math.min(e.target.scrollHeight,190)}px`};
+login(true);

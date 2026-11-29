@@ -17,5 +17,34 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
       - run: npm run check
       - run: npm test
+      - name: Validate Docker Compose configuration
+        run: PUBLIC_ORIGIN=https://codex.example.com docker compose config --quiet
+      - name: Build production container image
+        run: docker build --build-arg CODEX_VERSION=0.172.0 --tag deltacodex:ci .
+      - name: Smoke-test container startup and health endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker logs deltacodex-smoke || true
+            docker rm -f deltacodex-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker run -d --name deltacodex-smoke \
+            -p 127.0.0.1:3080:3080 \
+            -e HOST=0.0.0.0 \
+            -e PUBLIC_ORIGIN=http://localhost:3080 \
+            --cap-drop=ALL --cap-add=CHOWN --cap-add=SETUID --cap-add=SETGID \
+            --security-opt=no-new-privileges \
+            deltacodex:ci
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:3080/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1

@@ -9,11 +9,11 @@ Scope: source review, SIWC integration review, credential lifecycle review, stat
 - Replaced Codex App Server's built-in ChatGPT authentication with the documented SIWC external-token Responses provider configuration.
 - Added a local loopback OAuth helper with state, nonce, PKCE S256, ID-token validation and a one-time HTTPS transfer to the VM.
 - Added server-side validation of the token bundle, one-hour access-token renewal, serialized refresh, process restart with the new `ACCESS_TOKEN`, and thread continuity through App Server storage.
-- Kept access, refresh, ID and GitHub tokens plus OAuth device/pairing codes in volatile process memory only. Persist only the stable opaque host ID and issued SIWC client registration ID, neither of which is an authentication token.
+- Kept access, refresh, ID and GitHub tokens plus OAuth device/pairing codes in volatile process memory only. The workspace access key is also generated per process in RAM, retrieved only over a mode-0600 Unix socket, and held by the browser in JavaScript memory only. Persist only non-secret runtime metadata: the stable opaque host ID, issued SIWC client registration ID, and a permissions-initialization marker. None is an authentication token.
 - Narrowed the Codex child-process environment to an explicit allowlist so the app access key and unrelated container secrets are not inherited. Codex shell tools are configured for core-only inheritance, with token/key/secret exclusions retained.
 - Isolated GitHub credential delivery behind a loopback-only credential broker and a separate helper process; Git credentials are not embedded in Codex environment variables or Git config.
 - Removed the one-time SIWC pairing code from the helper command line; the local helper prompts for it interactively so it is not copied into shell history or process arguments. Added diagnostic redaction for known live tokens and bearer authorization values.
-- Pinned the Codex CLI build to 0.172.0 and updated the application dependencies to current stable patch versions.
+- Pinned Codex CLI 0.172.0 as an unverified candidate and fixed direct application dependency versions. Live package availability and provider compatibility remain build/runtime gates.
 - Added tests for constant-time comparison behavior, SHA-256 digest generation, one-time pairing code format/entropy and PKCE. Clean SIGTERM performs a bounded best-effort ChatGPT refresh-token revocation; GitHub revocation remains a provider-settings action.
 - Added MIT license, security policy, contribution guide, privacy notice and GitHub Actions validation workflow.
 
