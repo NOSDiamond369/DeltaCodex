@@ -14,8 +14,8 @@ Scope: source review, SIWC integration review, credential lifecycle review, stat
 - Isolated GitHub credential delivery behind a loopback-only credential broker and a separate helper process; Git credentials are not embedded in Codex environment variables or Git config. The `repo` OAuth grant is intentionally usable by Codex Git commands, so model-requested Git operations can exercise the granted repository permissions; this is not a token-secrecy boundary.
 - Removed the one-time SIWC pairing code from the helper command line; the local helper prompts for it interactively so it is not copied into shell history or process arguments. Added diagnostic redaction for known live tokens and bearer authorization values.
 - Pinned Codex CLI 0.172.0 as an unverified candidate and fixed direct application dependency versions. Live package availability and provider compatibility remain build/runtime gates.
-- Added tests for constant-time comparison behavior, SHA-256 digest generation, one-time pairing code format/entropy and PKCE. Clean SIGTERM performs a bounded best-effort ChatGPT refresh-token revocation; GitHub revocation remains a provider-settings action.
-- Added MIT license, security policy, contribution guide, privacy notice and GitHub Actions validation workflow.
+- Added focused test source for constant-time comparison behavior, SHA-256 digest generation, one-time pairing code format/entropy and PKCE. These tests were not run as part of this manual review. Clean SIGTERM performs a bounded best-effort ChatGPT refresh-token revocation; GitHub revocation remains a provider-settings action.
+- Added MIT license, security policy, contribution guide and privacy notice.
 
 ## SIWC documentation alignment
 
@@ -23,14 +23,11 @@ The implementation follows the documented Sign in with ChatGPT open-source regis
 
 **Explicit deviation:** OpenAI's self-hosted-VM procedure describes transfer of a protected credential file to the VM. DeltaCodex uses a one-time HTTPS transfer endpoint and volatile memory-only token handling instead. This stricter variant has not been expressly approved or certified by OpenAI. The project documentation identifies this limitation and recommends obtaining clarification where formal approval is needed.
 
-## Source-level checks
+## Manual review status
 
-- `npm run check` and `npm test` (9/9).
-- `npm audit --omit=dev --audit-level=high`.
-- Docker Compose configuration validation.
-- Production Docker image build with the pinned Codex CLI candidate.
-- Container health smoke test under dropped capabilities and `no-new-privileges`.
-- Bubblewrap preflight attempted in CI; the GitHub runner kernel denies unprivileged user namespaces, so the documented preflight remains mandatory on the actual deployment host.
+- Source files and the branch delta were inspected through the repository interface.
+- No GitHub Actions, CI jobs, automated test suite, dependency audit, Docker build, or smoke test was run as part of this review.
+- No runtime behavior is claimed as verified. The next validation step is a controlled manual deployment on the target Hetzner host, followed by direct observation of authentication, inference, refresh, Git operations, and sandbox behavior.
 
 ## Not claimed as completed
 
