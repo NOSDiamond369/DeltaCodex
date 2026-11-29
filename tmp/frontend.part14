@@ -1,0 +1,49 @@
+ons : [];
+    if (options.length) {
+      options.forEach((option, optionIndex) => {
+        const label = document.createElement('label');
+        label.className = 'question-option';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = `codex-question-${index}`;
+        radio.value = option.value;
+        radio.checked = optionIndex === 0;
+        const copy = document.createElement('span');
+        const title = document.createElement('strong');
+        title.textContent = option.label || option.value;
+        const description = document.createElement('small');
+        description.textContent = option.description || '';
+        copy.append(title, description);
+        label.append(radio, copy);
+        block.append(label);
+        if (option.isOther) {
+          const other = document.createElement('textarea');
+          other.className = 'question-other hidden';
+          other.placeholder = 'Your alternative…';
+          other.dataset.otherFor = option.value;
+          radio.addEventListener('change', () => other.classList.toggle('hidden', !radio.checked));
+          block.append(other);
+        }
+      });
+    } else {
+      const free = document.createElement('textarea');
+      free.className = 'question-free';
+      free.placeholder = 'Your answer…';
+      free.dataset.freeAnswer = 'true';
+      block.append(free);
+    }
+    block.dataset.questionId = question.id;
+    fields.append(block);
+  });
+  $('#questionModal').classList.remove('hidden');
+}
+function submitUserQuestions(skip = false) {
+  if (!state.activeQuestion) return;
+  const answers = {};
+  if (!skip) {
+    $('#questionFields').querySelectorAll('.question-block').forEach(block => {
+      const id = block.dataset.questionId;
+      const selected = block.querySelector('input[type="radio"]:checked');
+      const free = block.querySelector('[data-free-answer]');
+      const other = block.querySelector('.question-other:not(.hidden)');
+      answe
