@@ -1,0 +1,36 @@
+ompted) {
+      state.providerPrompted = true;
+      $('#providerModal').classList.remove('hidden');
+    }
+  } catch (error) { console.warn('GitHub status:', error.message); }
+}
+
+function escapeHtml(value) { return String(value).replace(/[&<>"']/g, char => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[char])); }
+function updateConnectionCount(githubConnected = $('#githubStatus').textContent !== 'Not connected') {
+  const codexConnected = $('#codexStatus').textContent !== 'Not connected';
+  const count = Number(codexConnected) + Number(Boolean(githubConnected));
+  $('#connectionCount').textContent = `${count}/2`;
+  $('#connectionDot').classList.toggle('ready', state.ready);
+  $('#connectionLabel').textContent = state.ready ? 'Server online' : 'Server connecting';
+}
+function openProviders() { $('#providerModal').classList.remove('hidden'); checkAccount(); }
+async function connectCodex() {
+  if ($('#codexStatus').textContent !== 'Not connected') {
+    try {
+      const result = await api('/api/siwc/disconnect', { method: 'POST' });
+      $('#codexStatus').textContent = 'Not connected';
+      $('#account').innerHTML = '<i></i> Codex offline';
+      $('#connectCodex').textContent = 'Continue with ChatGPT';
+      updateConnectionCount();
+      toast(result.revocationConfirmed ? 'ChatGPT session revoked and cleared.' : 'Session cleared locally. OpenAI revocation could not be confirmed.');
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  try {
+    const result = await api('/api/siwc/pair/create', { method: 'POST' });
+    state.siwcPairCode = result.pairCode;
+    $('#deviceProvider').textContent = 'SIGN IN WITH CHATGPT';
+    $('#deviceLink').href = 'https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms';
+    $('#deviceLink').textContent = 'Why local sign-in is required ↗';
+    $('#deviceCode').textContent = result.pairCode;
+    $('#deviceStatus').textContent = 'Run the helper on a computer with this repository checked
