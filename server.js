@@ -294,4 +294,118 @@ function startCodex() {
   });
   (async () => {
     try {
-      await rpc('initialize', { clientInfo: { name: APP_NAME, title:
+      await rpc('initialize', { clientInfo: { name: APP_NAME, title: APP_NAME, version: VERSION }, capabilities: { experimentalApi: true } }, 30000);
+      sendApp({ method: 'initialized', params: {} });
+      if (child === current && current.exitCode === null) {
+        codexError = null;
+        codexReady = true;
+        restartDelay = 1500;
+        emit({ type: 'status', ready: true });
+      }
+    } catch (error) {
+      codexError = `Codex initialization failed: ${error.message}`;
+      emit({ type: 'error', error: codexError });
+      if (child === current && current.exitCode === null) current.kill('SIGTERM');
+    }
+  })();
+}
+function stopCodex(reason = 'Codex disconnected') {
+  clearTimeout(restartTimer);
+  restartTimer = null;
+  codexReady = false;
+  codexBusy = false;
+  rejectPending(reason);
+  pendingServerRequests.clear();
+  const current = child;
+  if (current) current.kill('SIGTERM');
+  emit({ type: 'status', ready: false });
+}
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  refreshDue = false;
+  if (!siwcSession) return;
+  // Refresh five minutes before the one-hour access token expiry.
+  const delay = Math.max(10_000, siwcSession.expiresAt - Date.now() - 5 * 60_000);
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    if (codexBusy) { refreshDue = true; return; }
+    refreshCurrentSession();
+  }, delay);
+  refreshTimer.unref();
+}
+function refreshCurrentSession() {
+  const expectedSession = siwcSession;
+  if (!expectedSession) return;
+  refreshCodexSession(expectedSession).catch(error => handleRefreshFailure(error, expectedSession));
+}
+async function refreshCodexSession(session) {
+  if (!session || siwcSession !== session) return;
+  if (refreshPromise) {
+    if (refreshPromiseSession === session) return refreshPromise;
+    await refreshPromise.catch(() => {});
+    if (siwcSession !== session) return;
+  }
+  refreshDue = false;
+  const task = (async () => {
+    const config = await getOidc();
+    if (siwcSession !== session) return;
+    const response = await fetch(config.token_endpoint, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', client_id: session.clientId, refresh_token: session.refreshToken, resource: 'https://api.openai.com/v1' })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.access_token || !data.refresh_token) throw new Error(data.error_description || data.error || 'OpenAI token refresh failed. Sign in again.');
+    const access = await jwtVerify(data.access_token, jwks, { issuer: config.issuer, audience: 'https://api.openai.com/v1' });
+    if (siwcSession !== session) return;
+    if (access.payload.client_id !== session.clientId || access.payload.sub !== session.accountId || !access.payload.exp) throw new Error('Refreshed token identity did not match the connected account.');
+    const refreshedScopes = new Set(String(data.scope || access.payload.scope || '').split(/\s+/).filter(Boolean));
+    if (!refreshedScopes.has('chatgpt.tokens.use.direct')) throw new Error('The refreshed token no longer grants ChatGPT plan usage.');
+    session.accessToken = data.access_token;
+    session.refreshToken = data.refresh_token;
+    session.expiresAt = access.payload.exp * 1000;
+    scheduleRefresh();
+    const current = child;
+    if (current) current.kill('SIGTERM');
+    else startCodex();
+  })();
+  refreshPromise = task;
+  refreshPromiseSession = session;
+  try { await task; }
+  finally {
+    if (refreshPromise === task) {
+      refreshPromise = null;
+      refreshPromiseSession = null;
+    }
+  }
+}
+function handleRefreshFailure(error, expectedSession = siwcSession) {
+  if (!expectedSession || siwcSession !== expectedSession) return;
+  codexError = `ChatGPT session refresh failed: ${error.message}`;
+  emit({ type: 'error', error: codexError });
+  const old = siwcSession;
+  siwcSession = null;
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  stopCodex('ChatGPT session expired. Sign in again.');
+  if (old) void revokeRefreshToken(old.refreshToken, old.clientId);
+  emit({ type: 'provider-status', provider: 'codex', connected: false });
+}
+async function revokeRefreshToken(refreshToken, clientId) {
+  try {
+    const config = await getOidc();
+    const response = await fetch(config.revocation_endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: refreshToken, token_type_hint: 'refresh_token', client_id: clientId }),
+      signal: AbortSignal.timeout(5_000)
+    });
+    return response.status === 200;
+  } catch { return false; }
+}
+
+app.get('/health', (_req, res) => res.status(200).json({ ok: true, codexReady, codexConnected: Boolean(siwcSession) }));
+app.use(express.static(path.join(process.cwd(), 'public'), { index: 'index.html', etag: true, maxAge: 0 }));
+
+// Pairing routes are public only to a high-entropy, short-lived, one-time secret.
