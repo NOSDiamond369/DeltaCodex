@@ -1,0 +1,16 @@
+ebar').classList.add('open');
+$('#closeSidebar').onclick = () => $('#sidebar').classList.remove('open');
+$('#approvalAccept').onclick = () => answerApproval('accept');
+$('#approvalDeny').onclick = () => answerApproval('decline');
+$('#questionSubmit').onclick = () => submitUserQuestions(false);
+$('#questionCancel').onclick = () => submitUserQuestions(true);
+$('#connections').onclick = openProviders;
+$('#topConnections').onclick = openProviders;
+$('#closeProviders').onclick = () => $('#providerModal').classList.add('hidden');
+$('#connectCodex').onclick = connectCodex;
+$('#connectGithub').onclick = () => $('#githubStatus').textContent !== 'Not connected' ? disconnectGithub() : connectGithub();
+$('#copyDeviceCode').onclick = async () => { const value = $('#siwcCommand').textContent || $('#deviceCode').textContent; try { await navigator.clipboard.writeText(value); toast('Helper command copied.'); } catch { toast('Select and copy the value manually.'); } };
+$('#copyPairCode').onclick = async () => { if (!state.siwcPairCode) return; try { await navigator.clipboard.writeText(state.siwcPairCode); toast('One-time pairing code copied.'); } catch { toast('Select and copy the pairing code manually.'); } };
+$('#providerModal').addEventListener('click', event => { if (event.target === $('#providerModal')) $('#providerModal').classList.add('hidden'); });
+
+if (state.token) { hideLogin(); connect(); } else showLogin();
