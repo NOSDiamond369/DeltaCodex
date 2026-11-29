@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, existsSync, statSync, unlinkSync, readFileSync, writeFileSync, chmodSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import net from 'node:net';
 import readline from 'node:readline';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createPairingCode, safeEqualString, sha256Hex } from './lib/security.js';
@@ -14,10 +15,10 @@ const APP_NAME = 'DeltaCodex';
 const PORT = Number(process.env.PORT || 3080);
 if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65534) throw new Error('PORT must be an integer from 1024 through 65534 (the Git helper broker uses PORT + 1).');
 const HOST = process.env.HOST || '127.0.0.1';
-const TOKEN = process.env.APP_TOKEN || '';
-if (TOKEN.length < 32 || TOKEN === 'replace-with-a-long-random-secret') {
-  throw new Error('APP_TOKEN must be set to a random secret of at least 32 characters. Generate it with: openssl rand -hex 32');
-}
+// The workspace access key is generated per process and never persisted.
+// Retrieve it only through the local Unix socket using scripts/admin.mjs.
+const TOKEN = crypto.randomBytes(32).toString('base64url');
+const ADMIN_SOCKET_PATH = '/tmp/deltacodex-admin.sock';
 const CODEX_BIN = process.env.CODEX_BIN || 'codex';
 const CODEX_HOME = path.resolve(process.env.CODEX_HOME || '/data/codex');
 const WORKSPACE = path.resolve(process.env.CODEX_WORKSPACE || '/workspace');
@@ -81,6 +82,22 @@ function saveMetadata(next) {
   metadata = next;
 }
 const app = express();
+try { unlinkSync(ADMIN_SOCKET_PATH); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+const adminServer = net.createServer(socket => {
+  socket.setTimeout(2000);
+  let request = '';
+  socket.on('timeout', () => socket.destroy());
+  socket.on('data', chunk => {
+    request += chunk.toString('utf8');
+    if (request.length > 64) { socket.end('ERR request too large\\n'); return; }
+    const newline = request.indexOf('\\n');
+    if (newline < 0) return;
+    if (request.slice(0, newline).trim() !== 'show-access-key') { socket.end('ERR unknown command\\n'); return; }
+    socket.end(`${TOKEN}\\n`);
+  });
+  socket.on('error', () => {});
+});
+adminServer.listen(ADMIN_SOCKET_PATH, () => chmodSync(ADMIN_SOCKET_PATH, 0o600));
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use((_req, res, next) => {
@@ -124,7 +141,6 @@ let jwks = null;
 const safeEqual = safeEqualString;
 const digest = sha256Hex;
 function authenticate(req, res, next) {
-  if (!TOKEN) return res.status(503).json({ error: 'APP_TOKEN is not configured.' });
   const header = req.headers.authorization || '';
   const supplied = header.startsWith('Bearer ') ? header.slice(7) : req.headers['x-app-token'];
   if (!safeEqual(supplied, TOKEN)) return res.status(401).json({ error: 'Unauthorized' });
@@ -361,7 +377,9 @@ async function refreshCodexSession(session) {
     if (siwcSession !== session) return;
     if (access.payload.client_id !== session.clientId || access.payload.sub !== session.accountId || !access.payload.exp) throw new Error('Refreshed token identity did not match the connected account.');
     const refreshedScopes = new Set(String(data.scope || access.payload.scope || '').split(/\s+/).filter(Boolean));
-    if (!refreshedScopes.has('chatgpt.tokens.use.direct')) throw new Error('The refreshed token no longer grants ChatGPT plan usage.');
+    for (const required of ['openid', 'offline_access', 'resource.invoke', 'chatgpt.tokens.use.direct']) {
+      if (!refreshedScopes.has(required)) throw new Error(`The refreshed token no longer grants the required ${required} permission.`);
+    }
     session.accessToken = data.access_token;
     session.refreshToken = data.refresh_token;
     session.expiresAt = access.payload.exp * 1000;
@@ -631,6 +649,7 @@ function shutdown() {
   for (const ws of wss.clients) ws.close(1001, 'Server shutting down');
   if (child) child.kill('SIGTERM');
   credentialServer.close();
+  adminServer.close(() => { try { unlinkSync(ADMIN_SOCKET_PATH); } catch {} });
   const finishShutdown = () => server.close(() => process.exit(0));
   if (previousSiwcSession) void revokeRefreshToken(previousSiwcSession.refreshToken, previousSiwcSession.clientId).finally(finishShutdown);
   else finishShutdown();
