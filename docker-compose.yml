@@ -26,6 +26,12 @@ services:
       - "127.0.0.1:3080:3080"
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
     pids_limit: 512
     ulimits:
       core:
