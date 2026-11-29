@@ -34,11 +34,10 @@ The implementation follows the documented Sign in with ChatGPT open-source regis
 
 ## Not claimed as completed
 
-- Docker image build or container runtime test.
 - Live OpenAI registration, authorization-code exchange, token import, refresh rotation, revocation or actual Codex model turn.
 - Real GitHub Device Flow authorization and clone/push with live credentials.
 - Mobile browser QA on a physical phone.
-- Hetzner deployment, host firewall, swap/crash-dump configuration or bubblewrap preflight.
+- Hetzner deployment, host firewall, and host-level swap/crash-dump configuration.
 - Independent security review or formal OpenAI approval of the memory-only transfer variation.
 
 These are required pre-production gates. Passing local tests does not establish live provider compatibility, legal eligibility, or production security.
