@@ -1,0 +1,40 @@
+Upload failed: ${error.message}`); }
+  finally { $('#fileInput').value = ''; }
+}
+async function cleanupSentFiles() {
+  const files = state.sentFiles.splice(0);
+  await Promise.allSettled(files.map(file => api(`/api/upload/${encodeURIComponent(file.id)}`, { method: 'DELETE' })));
+}
+function renderFiles() {
+  const container = $('#attachments');
+  container.replaceChildren();
+  state.files.forEach((file, index) => {
+    const chip = document.createElement('span');
+    chip.className = 'file-chip';
+    chip.append(document.createTextNode(file.name));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Remove ${file.name}`);
+    remove.onclick = async () => { const [removed] = state.files.splice(index, 1); renderFiles(); try { await api(`/api/upload/${encodeURIComponent(removed.id)}`, { method: 'DELETE' }); } catch (error) { console.warn('Attachment cleanup:', error.message); } };
+    chip.append(remove);
+    container.append(chip);
+  });
+}
+
+function showApproval(request) {
+  const params = request.params || {};
+  const method = request.method || '';
+  const isFile = method === 'item/fileChange/requestApproval';
+  const isCommand = method === 'item/commandExecution/requestApproval';
+  if (method === 'item/tool/requestUserInput') { showUserQuestions(request); return; }
+  if (!isFile && !isCommand) {
+    if (method === 'item/permissions/requestApproval') sendServerResponse(request.id, { permissions: [], scope: 'turn' });
+    else if (method === 'mcpServer/elicitation/request') sendServerResponse(request.id, { action: 'decline', content: null });
+    else sendServerResponse(request.id, {});
+    toast(`Codex requested an unsupported interaction (${method}); it was not approved.`);
+    return;
+  }
+  state.activeApproval = { id: request.id, method };
+  $('#approvalTitle').textContent = isFile ? 'Approve file changes?' : 'Approve command execution?';
+  $('#approvalReason').textCo
