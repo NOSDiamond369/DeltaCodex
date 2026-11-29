@@ -25,14 +25,12 @@ The implementation follows the documented Sign in with ChatGPT open-source regis
 
 ## Source-level checks
 
-- `node --check` across server, browser client, SIWC helper, Git credential helper, security module and tests.
-- `npm run check`.
-- `npm test`.
-- JSON parse of package metadata and lockfile (when available).
-- HTML parsing and CSS structural validation.
-- YAML parse of Docker Compose and GitHub Actions workflow.
-- Secret scan for credentials, auth files, environment files, node_modules and generated build artifacts.
-- ZIP integrity and source file inventory.
+- `npm run check` and `npm test` (9/9).
+- `npm audit --omit=dev --audit-level=high`.
+- Docker Compose configuration validation.
+- Production Docker image build with the pinned Codex CLI candidate.
+- Container health smoke test under dropped capabilities and `no-new-privileges`.
+- Unprivileged Bubblewrap user-namespace preflight (`bwrap --unshare-user --ro-bind / / /bin/true`).
 
 ## Not claimed as completed
 
