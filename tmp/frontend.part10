@@ -1,0 +1,56 @@
+    state.eventBuffer.delete(item.id);
+    }
+    return;
+  }
+  if (method === 'turn/started') {
+    state.turnId = params.turn?.id || state.turnId;
+    return;
+  }
+  if (method === 'turn/completed') {
+    const turn = params.turn || {};
+    state.busy = false;
+    state.turnId = null;
+    setBusy(false);
+    if (turn.status === 'failed') toast(turn.error?.message || 'Codex turn failed.');
+    cleanupSentFiles();
+    loadHistory();
+    return;
+  }
+  if (method === 'error') toast(params.error?.message || params.message || 'Codex reported an error.');
+  if (method === 'warning') toast(params.message || 'Codex warning.');
+}
+
+async function send() {
+  if (state.busy) return;
+  const text = $('#prompt').value.trim();
+  if (!text && !state.files.length) return;
+  if (!state.ready) return toast('Codex is not ready yet.');
+  let optimisticBubble = null;
+  try {
+    let threadId = state.threadId;
+    if (!threadId) {
+      const result = await rpc('thread/start', {
+        cwd: '/workspace',
+        model: $('#model').value || undefined,
+        serviceName: 'codex_remote'
+      });
+      threadId = result?.thread?.id;
+      if (!threadId) throw new Error('Codex did not return a conversation ID.');
+      state.threadId = threadId;
+      localStorage.setItem('codexRemoteThread', threadId);
+      $('#crumb').textContent = 'Conversation';
+    }
+    const input = [{ type: 'text', text: text || 'Please inspect and work with the attached file(s).' }];
+    for (const file of state.files) {
+      if (file.mime?.startsWith('image/')) input.push({ type: 'localImage', path: file.path });
+      else input[0].text += `\n\nAttached file: ${file.name}\nAbsolute path: ${file.path}`;
+    }
+    const params = {
+      threadId,
+      input,
+      cwd: '/workspace',
+      approvalPolicy: 'on-request',
+      sandboxPolicy: {
+        type: 'workspaceWrite',
+        writableRoots: ['/workspace'],
+        readOnlyAccess: { type: 'restricted', includePlatformDefaults: true, readableRoots: ['/workspac
