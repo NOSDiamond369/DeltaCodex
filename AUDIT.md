@@ -13,7 +13,7 @@ Scope: source review, SIWC integration review, credential lifecycle review, stat
 - Narrowed the Codex child-process environment to an explicit allowlist so the app access key and unrelated container secrets are not inherited. Codex shell tools are configured for core-only inheritance, with token/key/secret exclusions retained.
 - Isolated GitHub credential delivery behind a loopback-only credential broker and a separate helper process; Git credentials are not embedded in Codex environment variables or Git config.
 - Removed the one-time SIWC pairing code from the helper command line; the local helper prompts for it interactively so it is not copied into shell history or process arguments. Added diagnostic redaction for known live tokens and bearer authorization values.
-- Pinned the Codex CLI build to 0.172.0 and updated the application dependencies to current stable patch versions.
+- Pinned Codex CLI 0.172.0 as an unverified candidate and fixed direct application dependency versions. Live package availability and provider compatibility remain build/runtime gates.
 - Added tests for constant-time comparison behavior, SHA-256 digest generation, one-time pairing code format/entropy and PKCE. Clean SIGTERM performs a bounded best-effort ChatGPT refresh-token revocation; GitHub revocation remains a provider-settings action.
 - Added MIT license, security policy, contribution guide, privacy notice and GitHub Actions validation workflow.
 
