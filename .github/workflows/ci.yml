@@ -43,8 +43,10 @@ jobs:
             deltacodex:ci
           for attempt in {1..30}; do
             if curl --fail --silent http://127.0.0.1:3080/health; then
-              exit 0
+              break
             fi
             sleep 1
           done
+          curl --fail --silent http://127.0.0.1:3080/health
+          docker exec --user 10001:1000 deltacodex-smoke bwrap --unshare-user --ro-bind / / /bin/true
           exit 1
