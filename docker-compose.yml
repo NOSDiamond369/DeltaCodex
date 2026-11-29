@@ -9,7 +9,6 @@ services:
     init: true
     stop_grace_period: 10s
     environment:
-      APP_TOKEN: ${APP_TOKEN:?Set APP_TOKEN in .env}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN to your HTTPS origin}
       CODEX_HOME: /data/codex
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
