@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+node_modules/
+workspace/
+/data/
+*.log
+*.zip
+.DS_Store
+.codex/
+**/auth.json
+**/*token*
