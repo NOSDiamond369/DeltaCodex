@@ -60,4 +60,3 @@ jobs:
               exit "$bwrap_status"
             fi
           fi
-          exit 1
