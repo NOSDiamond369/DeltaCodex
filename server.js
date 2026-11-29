@@ -459,13 +459,14 @@ app.post('/api/siwc/pair/info', async (req, res) => {
   res.json({ hostId: metadata.hostId, clientId: metadata.clientId, appName: APP_NAME });
 });
 app.post('/api/siwc/pair/import', async (req, res) => {
+  if (siwcSession) return res.status(409).json({ error: 'ChatGPT is already connected. Disconnect first to replace the session.' });
   const pairCode = String(req.headers['x-deltacodex-pair'] || '');
   const key = digest(pairCode);
   const pairing = siwcPairSessions.get(key);
   if (!pairing || Date.now() > pairing.expiresAt) { siwcPairSessions.delete(key); return res.status(401).json({ error: 'Pairing code is invalid, expired, or already used.' }); }
+  siwcPairSessions.delete(key);
   try {
     const verified = await verifySiwcBundle(req.body, metadata.clientId);
-    siwcPairSessions.delete(key);
     saveMetadata({ ...metadata, clientId: verified.clientId });
     siwcSession = verified;
     scheduleRefresh();
@@ -489,6 +490,7 @@ const upload = multer({
 app.post('/api/siwc/pair/create', (_req, res) => {
   if (siwcSession) return res.status(409).json({ error: 'ChatGPT is already connected. Disconnect first to replace the session.' });
   for (const [key, value] of siwcPairSessions) if (Date.now() > value.expiresAt) siwcPairSessions.delete(key);
+  siwcPairSessions.clear();
   const pairCode = createPairingCode();
   siwcPairSessions.set(digest(pairCode), { expiresAt: Date.now() + 10 * 60_000 });
   res.json({ pairCode, expiresIn: 600, hostId: metadata.hostId });
