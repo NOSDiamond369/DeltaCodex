@@ -64,7 +64,6 @@ git clone https://github.com/NOSDiamond369/DeltaCodex.git .
 
 cp .env.example .env
 nano .env
-mkdir -p workspace
 ```
 
 Set `PUBLIC_ORIGIN` to your exact HTTPS origin and `GITHUB_CLIENT_ID` to your public GitHub OAuth App client ID. No application access key or provider credential is stored in `.env`. `CODEX_VERSION` is pinned to candidate version `0.172.0`; update it only after validating a new release against the SIWC provider route.
@@ -77,6 +76,8 @@ docker compose exec deltacodex node scripts/admin.mjs show-access-key
 ```
 
 Paste the returned key into the DeltaCodex login screen. The key is generated in RAM at every process start, exposed only through a mode-0600 Unix socket inside the container, and never written to `.env`, browser storage, logs, or a Docker volume. The browser keeps it in JavaScript memory only. A page reload requires re-entering the key; a server restart rotates it and requires retrieving the new one.
+
+The Codex App Server runs under a separate unprivileged UID. It can read and write the workspace and its own Codex state, but cannot access the broker's private workspace-key socket or the server-owned SIWC registration metadata. The web broker runs as root inside the container with only CHOWN, SETUID, and SETGID capabilities; all other Linux capabilities are dropped, and `no-new-privileges` remains enabled. The `app-data` volume stores only the stable host ID and issued public client ID. The entrypoint assigns Codex state and workspace files to the dedicated UID once, then records a non-secret permissions marker.
 
 The container binds to `127.0.0.1:3080` on the host. Keep it behind Caddy:
 
@@ -116,7 +117,7 @@ For future sign-ins, the same server host ID and issued client ID are reused. Th
 - Protect the server with a firewall and keep the OS, Docker, Node, and Codex CLI updated.
 - Do not enable shell/terminal panels in the web UI or expose the App Server WebSocket directly. DeltaCodex proxies the App Server over local stdio.
 - Treat `/workspace` as executable code. Review changes and keep backups.
-- The `codex-data` volume contains conversation state, Codex configuration, an opaque host ID, and the non-secret issued SIWC client ID. It must not contain OAuth credentials. The workspace volume contains repository files and attachments.
+- The `codex-data` volume contains conversation state and Codex configuration. The `app-data` volume contains only the opaque host ID and non-secret issued SIWC client ID. The `workspace-data` volume contains repository files and attachments. None of these volumes contains provider authentication tokens.
 
 ### Migration from 0.2.x
 
@@ -148,7 +149,7 @@ docker compose restart deltacodex
 docker compose down
 ```
 
-Back up `codex-data` and `workspace` for conversation/session continuity. Never include provider tokens in backups. After every container restart, reconnect ChatGPT and GitHub. The app attempts to revoke the ChatGPT refresh session during a clean shutdown, but cannot do so after a crash or power loss. GitHub authorization is not remotely revoked by the in-app disconnect action or shutdown; remove DeltaCodex access in GitHub Settings → Applications when you want to revoke that grant.
+Back up `codex-data`, `app-data`, and `workspace-data` for conversation/session continuity. Never include provider tokens in backups. After every container restart, reconnect ChatGPT and GitHub. The app attempts to revoke the ChatGPT refresh session during a clean shutdown, but cannot do so after a crash or power loss. GitHub authorization is not remotely revoked by the in-app disconnect action or shutdown; remove DeltaCodex access in GitHub Settings → Applications when you want to revoke that grant.
 
 ## Development
 
@@ -159,7 +160,7 @@ npm test
 npm start
 ```
 
-`npm start` requires a configured `CODEX_HOME` and a Codex CLI available on `PATH`. The server generates its workspace access key in memory; retrieve it in another terminal with `npm run admin-key`. For local development, set `PUBLIC_ORIGIN=http://localhost:3080` and open the UI at that exact origin.
+`npm start` requires a configured `CODEX_HOME` and a Codex CLI available on `PATH`. The server generates its workspace access key in memory; retrieve it in another terminal with `npm run admin-key`. For local development, leave `CODEX_UID` and `CODEX_GID` unset to run Codex as the current user. The production Docker image sets a dedicated UID. Set `PUBLIC_ORIGIN=http://localhost:3080` and open the UI at that exact origin.
 
 ## Validation status
 
