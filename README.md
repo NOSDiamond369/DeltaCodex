@@ -162,6 +162,10 @@ npm start
 
 `npm start` requires a configured `CODEX_HOME` and a Codex CLI available on `PATH`. The server generates its workspace access key in memory; retrieve it in another terminal with `npm run admin-key`. For local development, leave `CODEX_UID` and `CODEX_GID` unset to run Codex as the current user. The production Docker image sets a dedicated UID. Set `PUBLIC_ORIGIN=http://localhost:3080` and open the UI at that exact origin.
 
+### Dependency reproducibility
+
+This 0.3.0 release candidate pins direct dependencies in `package.json` but does not yet commit `package-lock.json`. CI currently resolves the transitive dependency tree with `npm install`. Before a stable 0.3.0 release, generate and commit the lockfile, then switch CI and the Docker build to `npm ci` so transitive versions are reproducible.
+
 ## Validation status
 
 The test suite covers constant-time token-safe comparison behavior, pairing-code entropy/format, digest stability, and PKCE generation helpers. The `check` script validates JavaScript syntax. Release validation must also include a Docker image build, a new SIWC registration, a returning SIWC sign-in, token refresh/rotation, session revocation, Codex thread resume after token refresh, GitHub device authorization, real HTTPS Git clone/push tests, mobile browser checks, and the unprivileged sandbox preflight. Those live checks are not claimed as completed by source-level validation.
