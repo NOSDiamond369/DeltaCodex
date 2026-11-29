@@ -88,4 +88,109 @@ app.use((_req, res, next) => {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
-    'Permissions-Policy': 'camera=(), microphone=(), geolo
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Content-Security-Policy': `default-src 'self'; connect-src 'self' ${WS_ORIGIN || 'ws: wss:'}; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`,
+    'Cache-Control': 'no-store'
+  });
+  next();
+});
+app.use(express.json({ limit: '2mb' }));
+
+let codexReady = false;
+let codexError = 'Connect your ChatGPT account to start Codex.';
+let stopping = false;
+let child = null;
+let restartDelay = 1500;
+let restartTimer = null;
+let nextRpcId = 1;
+const authenticatedClients = new Set();
+const pendingRpc = new Map();
+const pendingServerRequests = new Map();
+const githubDeviceSessions = new Map();
+const siwcPairSessions = new Map();
+let githubAccessToken = null;
+let githubAccount = null;
+let siwcSession = null; // Access and refresh tokens are intentionally RAM-only.
+let refreshTimer = null;
+let refreshDue = false;
+let refreshPromise = null;
+let refreshPromiseSession = null;
+let codexBusy = false;
+const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID || '';
+let oidcPromise = null;
+let jwks = null;
+
+const safeEqual = safeEqualString;
+const digest = sha256Hex;
+function authenticate(req, res, next) {
+  if (!TOKEN) return res.status(503).json({ error: 'APP_TOKEN is not configured.' });
+  const header = req.headers.authorization || '';
+  const supplied = header.startsWith('Bearer ') ? header.slice(7) : req.headers['x-app-token'];
+  if (!safeEqual(supplied, TOKEN)) return res.status(401).json({ error: 'Unauthorized' });
+  next();
+}
+function sendToSocket(ws, payload) {
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+}
+function sendApp(message) {
+  if (!child || child.exitCode !== null || !child.stdin?.writable) throw new Error('Codex App Server is not running. Connect your ChatGPT account first.');
+  child.stdin.write(`${JSON.stringify(message)}\n`);
+}
+function rpc(method, params = {}, timeoutMs = 120000) {
+  const id = nextRpcId++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingRpc.delete(id);
+      reject(new Error(`Codex request timed out: ${method}`));
+    }, timeoutMs);
+    pendingRpc.set(id, { resolve, reject, timer });
+    try { sendApp({ jsonrpc: '2.0', id, method, params }); }
+    catch (error) {
+      clearTimeout(timer);
+      pendingRpc.delete(id);
+      reject(error);
+    }
+  });
+}
+function rejectPending(reason) {
+  for (const entry of pendingRpc.values()) {
+    clearTimeout(entry.timer);
+    entry.reject(new Error(reason));
+  }
+  pendingRpc.clear();
+}
+function emit(payload) { for (const ws of authenticatedClients) sendToSocket(ws, payload); }
+function redactDiagnostic(value) {
+  let output = String(value ?? '');
+  const secrets = [TOKEN, siwcSession?.accessToken, siwcSession?.refreshToken, githubAccessToken].filter(secret => typeof secret === 'string' && secret.length >= 16);
+  for (const secret of secrets) output = output.split(secret).join('[REDACTED]');
+  return output.replace(/(authorization\s*:\s*bearer\s+)[A-Za-z0-9._~+\/-]+=*/gi, '$1[REDACTED]');
+}
+function getOidc() {
+  if (!oidcPromise) {
+    oidcPromise = fetch('https://auth.openai.com/.well-known/openid-configuration', { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) })
+      .then(async response => {
+        if (!response.ok) throw new Error('Could not load OpenAI identity metadata.');
+        const config = await response.json();
+        const urls = [config.issuer, config.jwks_uri, config.token_endpoint, config.revocation_endpoint].filter(Boolean);
+        if (urls.some(value => new URL(value).origin !== 'https://auth.openai.com')) throw new Error('Unexpected OpenAI identity endpoint origin.');
+        if (config.issuer !== 'https://auth.openai.com' || !config.jwks_uri || !config.revocation_endpoint) throw new Error('OpenAI identity metadata is incomplete.');
+        jwks = createRemoteJWKSet(new URL(config.jwks_uri));
+        return config;
+      }).catch(error => { oidcPromise = null; jwks = null; throw error; });
+  }
+  return oidcPromise;
+}
+async function verifySiwcBundle(bundle, expectedClientId = null) {
+  if (!bundle || typeof bundle !== 'object') throw new Error('Invalid sign-in payload.');
+  const clientId = String(bundle.clientId || '');
+  const accessToken = String(bundle.accessToken || '');
+  const refreshToken = String(bundle.refreshToken || '');
+  const idToken = String(bundle.idToken || '');
+  const nonce = String(bundle.nonce || '');
+  if (!/^oaiapp_[A-Za-z0-9_-]{8,}$/.test(clientId)) throw new Error('The issued ChatGPT client ID is invalid.');
+  if (expectedClientId && clientId !== expectedClientId) throw new Error('The issued client ID does not match this host registration.');
+  if (accessToken.length < 100 || refreshToken.length < 20 || idToken.length < 100 || nonce.length < 20) throw new Error('The returned OAuth credentials are incomplete.');
+  const config = await getOidc();
+  
