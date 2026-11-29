@@ -9,6 +9,7 @@ const admin = readFileSync(new URL('../scripts/admin.mjs', import.meta.url), 'ut
 const compose = readFileSync(new URL('../docker-compose.yml', import.meta.url), 'utf8');
 const envExample = readFileSync(new URL('../.env.example', import.meta.url), 'utf8');
 const dockerfile = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
+const entrypoint = readFileSync(new URL('../scripts/entrypoint.sh', import.meta.url), 'utf8');
 
 test('Codex shell subprocesses do not inherit the SIWC bearer token', () => {
   assert.match(server, /shell_environment_policy\.inherit=\\"core\\"/);
@@ -41,6 +42,11 @@ test('the workspace access key is generated in memory and retrieved only through
   assert.match(server, /META_PATH = path\.join\(APP_DATA/);
   assert.match(dockerfile, /useradd --system --uid 10001/);
   assert.match(dockerfile, /CODEX_UID=10001/);
+  assert.match(dockerfile, /USER root:node/);
+  assert.match(entrypoint, /chown -R 10001:1000/);
+  assert.match(compose, /cap_drop:/);
+  assert.match(compose, /SETUID/);
+  assert.match(compose, /SETGID/);
   assert.match(admin, /show-access-key/);
   assert.doesNotMatch(compose, /APP_TOKEN/);
   assert.doesNotMatch(envExample, /^APP_TOKEN=/m);
