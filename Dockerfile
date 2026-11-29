@@ -14,7 +14,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git python3 build-essential bubblewrap ripgrep passwd \
     && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --system --uid 10001 --gid 1000 --home-dir /home/codex --shell /usr/sbin/nologin codex \
+RUN getent group node | grep -q ':1000:' \
+    && useradd --system --uid 10001 --gid 1000 --home-dir /home/codex --shell /usr/sbin/nologin codex \
     && npm install --global "@openai/codex@${CODEX_VERSION}" \
     && npm cache clean --force
 
@@ -22,13 +23,14 @@ WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
 COPY --chown=node:node . .
-RUN chmod 755 /app/scripts/git-credential-helper.mjs /app/scripts/siwc-login.mjs \
+RUN chmod 755 /app/scripts/git-credential-helper.mjs /app/scripts/siwc-login.mjs /app/scripts/entrypoint.sh \
     && mkdir -p /data/codex /data/app /workspace \
     && chown -R node:node /app /data /workspace \
     && chmod 2770 /data/codex /workspace \
-    && chmod 0700 /data/app
+    && chmod 0750 /data/app
 
-USER node
+USER root:node
+ENTRYPOINT ["/app/scripts/entrypoint.sh"]
 EXPOSE 3080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
   CMD curl --fail --silent http://127.0.0.1:3080/health || exit 1
