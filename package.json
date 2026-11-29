@@ -5,14 +5,27 @@
   "license": "MIT",
   "private": false,
   "type": "module",
-  "engines": {"node": ">=22"},
-  "repository": {"type": "git", "url": "https://github.com/NOSDiamond369/DeltaCodex.git"},
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NOSDiamond369/DeltaCodex.git"
+  },
   "homepage": "https://github.com/NOSDiamond369/DeltaCodex",
-  "bugs": {"url": "https://github.com/NOSDiamond369/DeltaCodex/issues"},
+  "bugs": {
+    "url": "https://github.com/NOSDiamond369/DeltaCodex/issues"
+  },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check public/app.js && node --check scripts/siwc-login.mjs && node --check scripts/git-credential-helper.mjs && node --check lib/security.js && node --check test/security.test.js && node --check test/release-invariants.test.js",
-    "test": "node --test"
+    "check": "node --check server.js && node --check public/app.js && node --check scripts/admin.mjs && node --check scripts/siwc-login.mjs && node --check scripts/git-credential-helper.mjs && node --check lib/security.js && node --check test/security.test.js && node --check test/release-invariants.test.js",
+    "test": "node --test",
+    "admin-key": "node scripts/admin.mjs show-access-key"
   },
-  "dependencies": {"express": "5.3.0", "jose": "6.2.18", "multer": "2.5.0", "ws": "8.23.1"}
+  "dependencies": {
+    "express": "5.3.0",
+    "jose": "6.2.18",
+    "multer": "2.5.0",
+    "ws": "8.23.1"
+  }
 }
