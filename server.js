@@ -20,13 +20,19 @@ const HOST = process.env.HOST || '127.0.0.1';
 const TOKEN = crypto.randomBytes(32).toString('base64url');
 const ADMIN_SOCKET_PATH = '/tmp/deltacodex-admin.sock';
 const CODEX_BIN = process.env.CODEX_BIN || 'codex';
+const CODEX_UID = process.env.CODEX_UID === undefined ? null : Number(process.env.CODEX_UID);
+const CODEX_GID = process.env.CODEX_GID === undefined ? null : Number(process.env.CODEX_GID);
+if ((CODEX_UID === null) !== (CODEX_GID === null) || (CODEX_UID !== null && (!Number.isInteger(CODEX_UID) || CODEX_UID < 1 || !Number.isInteger(CODEX_GID) || CODEX_GID < 1))) {
+  throw new Error('CODEX_UID and CODEX_GID must both be valid positive integers when configured.');
+}
 const CODEX_HOME = path.resolve(process.env.CODEX_HOME || '/data/codex');
+const APP_DATA = path.resolve(process.env.APP_DATA || path.join(CODEX_HOME, 'app-data'));
 const WORKSPACE = path.resolve(process.env.CODEX_WORKSPACE || '/workspace');
 const UPLOAD_DIR = path.join(WORKSPACE, '.deltacodex-uploads');
 const CODEX_GIT_HOME = path.join(CODEX_HOME, 'git-home');
 const GIT_CONFIG_PATH = path.join(CODEX_GIT_HOME, '.gitconfig');
 const GIT_HELPER_PORT = PORT + 1;
-const META_PATH = path.join(CODEX_HOME, 'deltacodex-siwc.json');
+const META_PATH = path.join(APP_DATA, 'deltacodex-siwc.json');
 const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || '';
 let WS_ORIGIN = '';
 if (PUBLIC_ORIGIN) {
@@ -42,8 +48,15 @@ if (PUBLIC_ORIGIN.startsWith('http://') && !/^(http:\/\/(localhost|127\.0\.0\.1)
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_UPLOAD_FILES = 12;
 
-for (const dir of [CODEX_HOME, CODEX_GIT_HOME, WORKSPACE, UPLOAD_DIR]) mkdirSync(dir, { recursive: true, mode: 0o700 });
-chmodSync(CODEX_HOME, 0o700);
+for (const dir of [CODEX_HOME, CODEX_GIT_HOME, APP_DATA, WORKSPACE, UPLOAD_DIR]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+// The App Server runs under a dedicated UID in Docker. Its group can write its
+// own workspace and Codex state, but it cannot read the node-owned admin socket
+// or the node-only SIWC registration metadata under APP_DATA.
+chmodSync(CODEX_HOME, 0o2770);
+chmodSync(CODEX_GIT_HOME, 0o2770);
+chmodSync(WORKSPACE, 0o2770);
+chmodSync(UPLOAD_DIR, 0o2770);
+chmodSync(APP_DATA, 0o700);
 
 // Codex's own auth store is disabled. DeltaCodex supplies a short-lived SIWC
 // access token to the App Server child process via ACCESS_TOKEN.
@@ -54,23 +67,31 @@ if (existsSync(legacyAuthPath)) {
 const codexConfigPath = path.join(CODEX_HOME, 'config.toml');
 // Use an app-owned, minimal configuration. Do not inherit arbitrary MCP server
 // definitions that could explicitly forward the App Server's ACCESS_TOKEN.
-writeFileSync(codexConfigPath, 'cli_auth_credentials_store = "ephemeral"\n', { mode: 0o600 });
-chmodSync(codexConfigPath, 0o600);
+writeFileSync(codexConfigPath, 'cli_auth_credentials_store = "ephemeral"\n', { mode: 0o640 });
+chmodSync(codexConfigPath, 0o640);
 // GitHub credentials are made available only through a loopback credential
 // broker. The raw GitHub token is never placed in the Codex process environment.
-writeFileSync(GIT_CONFIG_PATH, `[credential]\n\thelper = !node /app/scripts/git-credential-helper.mjs http://127.0.0.1:${GIT_HELPER_PORT}/credential\n`, { mode: 0o600 });
-chmodSync(GIT_CONFIG_PATH, 0o600);
+writeFileSync(GIT_CONFIG_PATH, `[credential]\n\thelper = !node /app/scripts/git-credential-helper.mjs http://127.0.0.1:${GIT_HELPER_PORT}/credential\n`, { mode: 0o640 });
+chmodSync(GIT_CONFIG_PATH, 0o640);
 
+function validateMetadata(parsed) {
+  if (typeof parsed.hostId !== 'string' || !/^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.hostId)) throw new Error('Invalid DeltaCodex host ID metadata.');
+  if (parsed.clientId !== null && (typeof parsed.clientId !== 'string' || !/^oaiapp_[A-Za-z0-9_-]{8,}$/.test(parsed.clientId))) throw new Error('Invalid DeltaCodex client ID metadata.');
+  return parsed;
+}
 function readMetadata() {
+  const legacyPath = path.join(CODEX_HOME, 'deltacodex-siwc.json');
+  if (!existsSync(META_PATH) && existsSync(legacyPath)) {
+    const legacy = validateMetadata(JSON.parse(readFileSync(legacyPath, 'utf8')));
+    writeFileSync(META_PATH, `${JSON.stringify(legacy, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+    unlinkSync(legacyPath);
+  }
   if (!existsSync(META_PATH)) {
     const metadata = { hostId: `urn:uuid:${crypto.randomUUID()}`, clientId: null };
     writeFileSync(META_PATH, `${JSON.stringify(metadata, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
     return metadata;
   }
-  const parsed = JSON.parse(readFileSync(META_PATH, 'utf8'));
-  if (typeof parsed.hostId !== 'string' || !/^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.hostId)) throw new Error('Invalid DeltaCodex host ID metadata.');
-  if (parsed.clientId !== null && (typeof parsed.clientId !== 'string' || !/^oaiapp_[A-Za-z0-9_-]{8,}$/.test(parsed.clientId))) throw new Error('Invalid DeltaCodex client ID metadata.');
-  return parsed;
+  return validateMetadata(JSON.parse(readFileSync(META_PATH, 'utf8')));
 }
 let metadata = readMetadata();
 function saveMetadata(next) {
@@ -259,7 +280,9 @@ function startCodex() {
     '-c', 'shell_environment_policy.ignore_default_excludes=false',
     '-c', 'allow_login_shell=false'
   ];
-  const current = spawn(CODEX_BIN, providerArgs, { cwd: WORKSPACE, env: codexEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+  const spawnOptions = { cwd: WORKSPACE, env: codexEnv, stdio: ['pipe', 'pipe', 'pipe'] };
+  if (CODEX_UID !== null) { spawnOptions.uid = CODEX_UID; spawnOptions.gid = CODEX_GID; }
+  const current = spawn(CODEX_BIN, providerArgs, spawnOptions);
   child = current;
   const lines = readline.createInterface({ input: current.stdout });
   lines.on('line', line => {
@@ -487,13 +510,16 @@ app.post('/api/siwc/disconnect', async (_req, res) => {
   res.json({ connected: false, revocationConfirmed: revoked });
 });
 app.post('/api/upload', upload.array('files', MAX_UPLOAD_FILES), (req, res) => {
-  const files = (req.files || []).map(file => ({
+  const files = (req.files || []).map(file => {
+    chmodSync(file.path, 0o640);
+    return {
     id: path.basename(file.filename),
     name: path.basename(file.originalname.replace(/[\\/\0]/g, '_')).replace(/[\u0000-\u001f\u007f]/g, '_'),
     mime: file.mimetype,
     size: file.size,
     path: path.resolve(file.path)
-  }));
+  };
+  });
   res.json({ files });
 });
 app.delete('/api/upload/:id', (req, res) => {
