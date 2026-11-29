@@ -3,15 +3,19 @@ FROM node:22-bookworm-slim
 ARG CODEX_VERSION=0.172.0
 ENV NODE_ENV=production \
     CODEX_HOME=/data/codex \
+    APP_DATA=/data/app \
     CODEX_WORKSPACE=/workspace \
+    CODEX_UID=10001 \
+    CODEX_GID=1000 \
     HOST=0.0.0.0 \
     PORT=3080
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git python3 build-essential bubblewrap ripgrep \
+    && apt-get install -y --no-install-recommends ca-certificates curl git python3 build-essential bubblewrap ripgrep passwd \
     && rm -rf /var/lib/apt/lists/*
 
-RUN npm install --global "@openai/codex@${CODEX_VERSION}" \
+RUN useradd --system --uid 10001 --gid 1000 --home-dir /home/codex --shell /usr/sbin/nologin codex \
+    && npm install --global "@openai/codex@${CODEX_VERSION}" \
     && npm cache clean --force
 
 WORKDIR /app
@@ -19,8 +23,10 @@ COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
 COPY --chown=node:node . .
 RUN chmod 755 /app/scripts/git-credential-helper.mjs /app/scripts/siwc-login.mjs \
-    && mkdir -p /data/codex /workspace \
-    && chown -R node:node /app /data /workspace
+    && mkdir -p /data/codex /data/app /workspace \
+    && chown -R node:node /app /data /workspace \
+    && chmod 2770 /data/codex /workspace \
+    && chmod 0700 /data/app
 
 USER node
 EXPOSE 3080
