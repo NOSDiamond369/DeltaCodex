@@ -560,4 +560,81 @@ server.on('upgrade', (req, socket, head) => {
   let url;
   try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); }
   catch { socket.destroy(); return; }
-  if (url.pathname !== '/ws'
+  if (url.pathname !== '/ws') { socket.destroy(); return; }
+  const origin = req.headers.origin;
+  if (PUBLIC_ORIGIN) {
+    if (origin !== PUBLIC_ORIGIN) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
+  } else if (origin) {
+    try {
+      const originUrl = new URL(origin);
+      if (originUrl.host !== req.headers.host) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
+    } catch { socket.destroy(); return; }
+  }
+  wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
+});
+wss.on('connection', ws => {
+  let authenticated = false;
+  const authTimer = setTimeout(() => ws.close(4401, 'Authentication required'), 5000);
+  ws.on('message', async raw => {
+    let message;
+    try { message = JSON.parse(raw.toString()); } catch { ws.close(1003, 'Invalid JSON'); return; }
+    if (!authenticated) {
+      if (message.type !== 'auth' || !safeEqual(message.token, TOKEN)) { ws.close(4401, 'Unauthorized'); return; }
+      authenticated = true;
+      clearTimeout(authTimer);
+      authenticatedClients.add(ws);
+      sendToSocket(ws, { type: 'authenticated' });
+      sendToSocket(ws, { type: 'status', ready: codexReady });
+      if (codexError) sendToSocket(ws, { type: 'error', error: codexError });
+      for (const [id, request] of pendingServerRequests) sendToSocket(ws, { type: 'server-request', id, method: request.method, params: request.params });
+      return;
+    }
+    if (message.respondToServerRequest !== undefined) {
+      if (!pendingServerRequests.has(message.respondToServerRequest)) return;
+      pendingServerRequests.delete(message.respondToServerRequest);
+      try { sendApp({ jsonrpc: '2.0', id: message.respondToServerRequest, result: message.result || {} }); }
+      catch (error) { sendToSocket(ws, { type: 'error', error: error.message }); }
+      return;
+    }
+    if (typeof message.method !== 'string' || !allowedMethods.has(message.method)) {
+      sendToSocket(ws, { type: 'rpc-error', requestId: message.requestId, error: 'Method not allowed' });
+      return;
+    }
+    try {
+      const result = await rpc(message.method, message.params || {}, 10 * 60 * 1000);
+      sendToSocket(ws, { type: 'rpc-result', requestId: message.requestId, result });
+    } catch (error) { sendToSocket(ws, { type: 'rpc-error', requestId: message.requestId, error: error.message }); }
+  });
+  ws.on('close', () => { clearTimeout(authTimer); authenticatedClients.delete(ws); });
+  ws.on('error', () => {});
+});
+app.use((error, _req, res, _next) => {
+  if (res.headersSent) return;
+  const status = error instanceof multer.MulterError ? 400 : 400;
+  res.status(status).json({ error: error.message || 'Request failed' });
+});
+
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  clearTimeout(restartTimer);
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  codexReady = false;
+  const previousSiwcSession = siwcSession;
+  siwcSession = null;
+  githubAccessToken = null;
+  githubAccount = null;
+  githubDeviceSessions.clear();
+  siwcPairSessions.clear();
+  rejectPending('Server shutting down');
+  for (const ws of wss.clients) ws.close(1001, 'Server shutting down');
+  if (child) child.kill('SIGTERM');
+  credentialServer.close();
+  const finishShutdown = () => server.close(() => process.exit(0));
+  if (previousSiwcSession) void revokeRefreshToken(previousSiwcSession.refreshToken, previousSiwcSession.clientId).finally(finishShutdown);
+  else finishShutdown();
+  setTimeout(() => process.exit(0), 8000).unref();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
