@@ -278,7 +278,7 @@ function startCodex() {
     '-c', 'model_providers.openai_chatgpt_plan.wire_api="responses"',
     '-c', 'model_providers.openai_chatgpt_plan.requires_openai_auth=false',
     '-c', 'model_providers.openai_chatgpt_plan.supports_websockets=false',
-    '-c', 'shell_environment_policy.inherit=\"core\"',
+    '-c', 'shell_environment_policy.inherit="core"',
     '-c', 'shell_environment_policy.ignore_default_excludes=false',
     '-c', 'allow_login_shell=false'
   ];
