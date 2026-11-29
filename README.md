@@ -164,7 +164,7 @@ npm start
 
 ### Dependency reproducibility
 
-This 0.3.0 release candidate pins direct dependencies in `package.json` but does not yet commit `package-lock.json`. CI currently resolves the transitive dependency tree with `npm install`. Before a stable 0.3.0 release, generate and commit the lockfile, then switch CI and the Docker build to `npm ci` so transitive versions are reproducible.
+This 0.3.0 release candidate pins direct dependencies in `package.json` but does not yet commit `package-lock.json`. The current Docker build resolves the transitive dependency tree with `npm install`. Before a stable 0.3.0 release, generate and commit the lockfile, then switch CI and the Docker build to `npm ci` so transitive versions are reproducible.
 
 ## Validation status
 
