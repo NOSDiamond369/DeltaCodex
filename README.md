@@ -51,7 +51,7 @@ The initial implementation requests the `repo` scope because Codex may need to r
 - A DNS name pointed at the server, TLS, and a reverse proxy such as Caddy.
 - A GitHub OAuth App with Device Flow enabled. Configure its public client ID in `.env`.
 - Node.js 22+ on the local computer used for the SIWC sign-in helper.
-- A Codex CLI version compatible with the SIWC Responses provider. Pin a tested version before production use.
+- The image currently pins Codex CLI `0.172.0` as a candidate. Live SIWC compatibility has not yet been verified; validate the pinned version before production use.
 
 ## Deploy
 
@@ -63,17 +63,20 @@ cd /opt/deltacodex
 git clone https://github.com/NOSDiamond369/DeltaCodex.git .
 
 cp .env.example .env
-openssl rand -hex 32
 nano .env
 mkdir -p workspace
 ```
 
-Set `APP_TOKEN` to the generated random value, `PUBLIC_ORIGIN` to your exact HTTPS origin, and `GITHUB_CLIENT_ID` to the public GitHub OAuth App client ID. `CODEX_VERSION` is pinned to the currently validated Codex CLI release `0.172.0`; update it only after validating a new release against the SIWC provider route.
+Set `PUBLIC_ORIGIN` to your exact HTTPS origin and `GITHUB_CLIENT_ID` to your public GitHub OAuth App client ID. No application access key or provider credential is stored in `.env`. `CODEX_VERSION` is pinned to candidate version `0.172.0`; update it only after validating a new release against the SIWC provider route.
 
 ```bash
 docker compose up -d --build
 docker compose ps
+# Retrieve the fresh in-memory workspace access key (prints only on demand):
+docker compose exec deltacodex node scripts/admin.mjs show-access-key
 ```
+
+Paste the returned key into the DeltaCodex login screen. The key is generated in RAM at every process start, exposed only through a mode-0600 Unix socket inside the container, and never written to `.env`, browser storage, logs, or a Docker volume. The browser keeps it in JavaScript memory only. A page reload requires re-entering the key; a server restart rotates it and requires retrieving the new one.
 
 The container binds to `127.0.0.1:3080` on the host. Keep it behind Caddy:
 
@@ -106,7 +109,7 @@ For future sign-ins, the same server host ID and issued client ID are reused. Th
 ## Credential and host hardening
 
 - Use HTTPS only. The application rejects non-HTTPS public origins except localhost.
-- Use a unique, high-entropy `APP_TOKEN`; do not reuse it as an OAuth token or GitHub credential.
+- The workspace access key is generated per process in RAM and retrieved through a local Unix socket. Do not add a static access key to `.env` or container environment variables.
 - Bind port 3080 to loopback only and expose it through a TLS reverse proxy.
 - Keep the server single-owner. Do not expose an instance to untrusted users or share its access key.
 - Set Docker core-dump limits to zero (included in Compose). Disable host swap or use encrypted swap if the requirement is that credentials must never reach unencrypted disk through paging. The application itself never writes provider tokens to persistent files, but memory-only application handling cannot control hypervisor snapshots, host crash dumps, or unencrypted host swap.
@@ -156,7 +159,7 @@ npm test
 npm start
 ```
 
-`npm start` requires a valid `APP_TOKEN`, a configured `CODEX_HOME`, and a Codex CLI available on `PATH`. For local development, set `PUBLIC_ORIGIN=http://localhost:3080` and open the UI at that exact origin.
+`npm start` requires a configured `CODEX_HOME` and a Codex CLI available on `PATH`. The server generates its workspace access key in memory; retrieve it in another terminal with `npm run admin-key`. For local development, set `PUBLIC_ORIGIN=http://localhost:3080` and open the UI at that exact origin.
 
 ## Validation status
 
