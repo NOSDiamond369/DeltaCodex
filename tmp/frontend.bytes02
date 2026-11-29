@@ -1,0 +1,45 @@
+te.token = '';
+      showLogin();
+      toast('Access token rejected. Please sign in again.');
+      return;
+    }
+    scheduleReconnect();
+  };
+  ws.onerror = () => setConnection(false);
+}
+function rpc(method, params = {}, timeoutMs = 120000) {
+  return new Promise((resolve, reject) => {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.authenticated) {
+      reject(new Error('Not connected to Codex Remote'));
+      return;
+    }
+    const requestId = state.seq++;
+    const timer = setTimeout(() => {
+      state.pending.delete(requestId);
+      reject(new Error(`${method} timed out`));
+    }, timeoutMs);
+    state.pending.set(requestId, {
+      resolve: value => { clearTimeout(timer); resolve(value); },
+      reject: error => { clearTimeout(timer); reject(error); }
+    });
+    state.ws.send(JSON.stringify({ method, params, requestId }));
+  });
+}
+
+async function checkAccount() {
+  try {
+    const result = await api('/api/siwc/status');
+    const connected = Boolean(result.connected);
+    const accountName = result.account?.email || 'ChatGPT connected';
+    $('#account').innerHTML = `<i></i> ${connected ? escapeHtml(accountName) : 'Codex offline'}`;
+    $('#codexStatus').textContent = connected ? (result.codexReady ? accountName : `${accountName} · starting`) : 'Not connected';
+    $('#connectCodex').textContent = connected ? 'Disconnect' : 'Continue with ChatGPT';
+    if (connected) $('#devicePanel').classList.add('hidden');
+    updateConnectionCount();
+  } catch (error) { console.warn('ChatGPT connection status:', error.message); }
+  try {
+    const result = await api('/api/github/status');
+    $('#githubStatus').textContent = result.connected ? `Connected as @${result.account?.login || 'GitHub user'}` : 'Not connected';
+    $('#connectGithub').textContent = result.connected ? 'Disconnect' : 'Connect';
+    updateConnectionCount(result.connected);
+    if ($('#codexStatus').textContent === 'Not connected' && !result.connected && !state.providerPr
