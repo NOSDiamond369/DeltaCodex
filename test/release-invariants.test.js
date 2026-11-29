@@ -27,6 +27,8 @@ test('the browser keeps all access credentials in memory and persists only the n
   assert.match(browser, /key:'',/);
   assert.doesNotMatch(browser, /(?:localStorage|sessionStorage)\.(?:getItem|setItem)\([^)]*(?:token|credential|secret|github|openai)/i);
   assert.match(browser, /localStorage\.setItem\('codexRemoteThread'/);
+  assert.match(browser, /This connection requests the repo scope/);
+  assert.match(browser, /revoke the OAuth grant in GitHub Settings/);
 });
 
 test('the one-time pairing secret is prompted for, not accepted as a command-line argument', () => {
