@@ -50,13 +50,15 @@ const MAX_UPLOAD_FILES = 12;
 
 for (const dir of [CODEX_HOME, CODEX_GIT_HOME, APP_DATA, WORKSPACE, UPLOAD_DIR]) mkdirSync(dir, { recursive: true, mode: 0o700 });
 // The App Server runs under a dedicated UID in Docker. Its group can write its
-// own workspace and Codex state, but it cannot read the node-owned admin socket
-// or the node-only SIWC registration metadata under APP_DATA.
-chmodSync(CODEX_HOME, 0o2770);
+// own workspace and Codex state, but it cannot read the server-owned admin socket
+// or the private SIWC registration metadata under APP_DATA.
+if (CODEX_UID === null) {
+  chmodSync(CODEX_HOME, 0o700);
+  chmodSync(WORKSPACE, 0o700);
+}
 chmodSync(CODEX_GIT_HOME, 0o2770);
-chmodSync(WORKSPACE, 0o2770);
 chmodSync(UPLOAD_DIR, 0o2770);
-chmodSync(APP_DATA, 0o700);
+chmodSync(APP_DATA, 0o750);
 
 // Codex's own auth store is disabled. DeltaCodex supplies a short-lived SIWC
 // access token to the App Server child process via ACCESS_TOKEN.
