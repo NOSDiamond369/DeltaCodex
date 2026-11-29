@@ -19,3 +19,7 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run check
       - run: npm test
+      - name: Validate Docker Compose configuration
+        run: PUBLIC_ORIGIN=https://codex.example.com docker compose config --quiet
+      - name: Build production container image
+        run: docker build --build-arg CODEX_VERSION=0.172.0 --tag deltacodex:ci .
