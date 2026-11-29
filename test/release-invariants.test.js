@@ -24,7 +24,7 @@ test('the persistent SIWC metadata contains only the host ID and issued client I
 });
 
 test('the browser keeps all access credentials in memory and persists only the non-secret thread ID', () => {
-  assert.match(browser, /token: '',/);
+  assert.match(browser, /key:'',/);
   assert.doesNotMatch(browser, /(?:localStorage|sessionStorage)\.(?:getItem|setItem)\([^)]*(?:token|credential|secret|github|openai)/i);
   assert.match(browser, /localStorage\.setItem\('codexRemoteThread'/);
 });
