@@ -1,6 +1,6 @@
 const $ = selector => document.querySelector(selector);
 const state = {
-  token: sessionStorage.getItem('codexRemoteToken') || '',
+  token: '',
   ws: null,
   seq: 1,
   pending: new Map(),
@@ -112,7 +112,6 @@ function connect() {
     state.pending.clear();
     if (event.code === 4401) {
       state.token = '';
-      sessionStorage.removeItem('codexRemoteToken');
       showLogin();
       toast('Access token rejected. Please sign in again.');
       return;
