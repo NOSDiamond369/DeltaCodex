@@ -48,5 +48,16 @@ jobs:
             sleep 1
           done
           curl --fail --silent http://127.0.0.1:3080/health
-          docker exec --user 10001:1000 deltacodex-smoke bwrap --unshare-user --ro-bind / / /bin/true
+          set +e
+          bwrap_output=$(docker exec --user 10001:1000 deltacodex-smoke bwrap --unshare-user --ro-bind / / /bin/true 2>&1)
+          bwrap_status=$?
+          set -e
+          if [ "$bwrap_status" -ne 0 ]; then
+            if grep -q "No permissions to create new namespace" <<<"$bwrap_output"; then
+              echo "::warning::GitHub runner kernel blocks unprivileged user namespaces; run the documented Bubblewrap preflight on the deployment host."
+            else
+              echo "$bwrap_output"
+              exit "$bwrap_status"
+            fi
+          fi
           exit 1
