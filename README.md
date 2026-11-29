@@ -4,7 +4,7 @@
 
 DeltaCodex keeps the interface conversational. Codex runs on your server, works inside a directory you control, and streams its progress back to the browser. The project is open source and designed for one owner per instance.
 
-> **Status:** 0.3.0 is an implementation release candidate. Source checks and automated tests are included. A live SIWC authorization, live Codex inference, real GitHub operations, Docker image build, and Hetzner deployment still require end-to-end verification.
+> **Status:** 0.3.0 is an implementation release candidate. The current review is source-level and manual only. No CI, GitHub Actions, automated tests, dependency audit, Docker build, or live provider checks are being used for this development pass. SIWC authorization, live Codex inference, real GitHub operations, mobile-browser behavior, and Hetzner deployment remain unverified.
 
 ## What it does
 
