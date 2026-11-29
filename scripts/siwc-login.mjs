@@ -88,4 +88,89 @@ async function main() {
   authUrl.searchParams.set('code_challenge', pkce.challenge);
 
   console.log('\nDeltaCodex: complete Sign in with ChatGPT in your browser.');
-  console.log('The callback listener is bound 
+  console.log('The callback listener is bound to 127.0.0.1 only.');
+  console.log('Opening the official OpenAI authorization page…\n');
+  console.log(authUrl.toString());
+  openBrowser(authUrl.toString());
+
+  const callback = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Sign-in timed out after 10 minutes.')), 10 * 60_000);
+    server.on('request', (req, res) => {
+      const url = new URL(req.url, redirectUri);
+      if (req.method !== 'GET' || url.pathname !== '/auth/callback') {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not found');
+        return;
+      }
+      clearTimeout(timeout);
+      const returnedState = url.searchParams.get('state');
+      const oauthError = url.searchParams.get('error');
+      if (!returnedState || returnedState !== state) {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('DeltaCodex sign-in failed: state validation failed. You may close this tab.');
+        reject(new Error('OAuth state validation failed.'));
+        return;
+      }
+      if (oauthError) {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('DeltaCodex sign-in was not completed. You may close this tab.');
+        reject(new Error(oauthError === 'access_denied' ? 'ChatGPT plan usage permission was not granted.' : `OpenAI sign-in returned ${oauthError}.`));
+        return;
+      }
+      const code = url.searchParams.get('code');
+      const callbackClientId = url.searchParams.get('client_id');
+      const clientId = firstRegistration ? callbackClientId : pairing.clientId;
+      if (!code || !clientId || (pairing.clientId && callbackClientId && callbackClientId !== pairing.clientId)) {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('DeltaCodex sign-in could not validate the registered application. You may close this tab.');
+        reject(new Error('OAuth callback is missing its code or has a mismatched client ID.'));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+      res.end('<!doctype html><meta charset="utf-8"><title>DeltaCodex connected</title><p>ChatGPT authorization received. Return to your terminal while DeltaCodex validates and transfers the session.</p>');
+      resolve({ code, clientId });
+    });
+  });
+
+  const tokenResponse = await jsonFetch(TOKEN_ENDPOINT, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', client_id: callback.clientId, code: callback.code, code_verifier: pkce.verifier, redirect_uri: redirectUri, resource: RESOURCE })
+  }, 'OpenAI token exchange');
+  if (!tokenResponse.access_token || !tokenResponse.refresh_token || !tokenResponse.id_token) throw new Error('OpenAI did not return the required token set.');
+
+  const oidc = await jsonFetch(`${ISSUER}/.well-known/openid-configuration`, { headers: { Accept: 'application/json' } }, 'OpenID discovery');
+  if (oidc.issuer !== ISSUER || !oidc.jwks_uri || new URL(oidc.jwks_uri).origin !== ISSUER) throw new Error('OpenAI returned unexpected identity metadata.');
+  const jwks = createRemoteJWKSet(new URL(oidc.jwks_uri));
+  const id = await jwtVerify(tokenResponse.id_token, jwks, { issuer: ISSUER, audience: callback.clientId, nonce });
+  const access = await jwtVerify(tokenResponse.access_token, jwks, { issuer: ISSUER, audience: RESOURCE });
+  if (!id.payload.sub || id.payload.sub !== access.payload.sub || access.payload.client_id !== callback.clientId) throw new Error('OpenAI token identity or client binding did not match.');
+  const scopes = new Set(String(tokenResponse.scope || access.payload.scope || '').split(/\s+/).filter(Boolean));
+  for (const required of REQUIRED_SCOPES) if (!scopes.has(required)) throw new Error(`Required permission was not granted: ${required}`);
+
+  await jsonFetch(`${options.server}/api/siwc/pair/import`, {
+    method: 'POST',
+    headers: { ...pairHeader, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      clientId: callback.clientId,
+      accessToken: tokenResponse.access_token,
+      refreshToken: tokenResponse.refresh_token,
+      idToken: tokenResponse.id_token,
+      nonce,
+      scope: [...scopes].join(' ')
+    })
+  }, 'Secure session transfer');
+
+  console.log('\n✓ ChatGPT account connected to DeltaCodex.');
+  console.log('The tokens were transferred over HTTPS and are held in server memory only.');
+  console.log('They are not written to this computer or the remote server.');
+  console.log('You may close this terminal.');
+}
+
+main().catch(error => {
+  console.error(`\nDeltaCodex sign-in failed: ${error.message}`);
+  process.exitCode = 1;
+}).finally(() => {
+  if (callbackServer?.listening) callbackServer.close();
+  callbackServer = null;
+});
