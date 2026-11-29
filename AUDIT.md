@@ -39,5 +39,6 @@ The implementation follows the documented Sign in with ChatGPT open-source regis
 - Mobile browser QA on a physical phone.
 - Hetzner deployment, host firewall, host-level swap/crash-dump configuration, and successful Bubblewrap preflight on that host.
 - Independent security review or formal OpenAI approval of the memory-only transfer variation.
+- A committed `package-lock.json` and `npm ci`-based reproducible dependency installation; direct versions are pinned, but transitive dependency resolution is not yet locked.
 
 These are required pre-production gates. Passing local tests does not establish live provider compatibility, legal eligibility, or production security.
