@@ -30,14 +30,14 @@ The implementation follows the documented Sign in with ChatGPT open-source regis
 - Docker Compose configuration validation.
 - Production Docker image build with the pinned Codex CLI candidate.
 - Container health smoke test under dropped capabilities and `no-new-privileges`.
-- Unprivileged Bubblewrap user-namespace preflight (`bwrap --unshare-user --ro-bind / / /bin/true`).
+- Bubblewrap preflight attempted in CI; the GitHub runner kernel denies unprivileged user namespaces, so the documented preflight remains mandatory on the actual deployment host.
 
 ## Not claimed as completed
 
 - Live OpenAI registration, authorization-code exchange, token import, refresh rotation, revocation or actual Codex model turn.
 - Real GitHub Device Flow authorization and clone/push with live credentials.
 - Mobile browser QA on a physical phone.
-- Hetzner deployment, host firewall, and host-level swap/crash-dump configuration.
+- Hetzner deployment, host firewall, host-level swap/crash-dump configuration, and successful Bubblewrap preflight on that host.
 - Independent security review or formal OpenAI approval of the memory-only transfer variation.
 
 These are required pre-production gates. Passing local tests does not establish live provider compatibility, legal eligibility, or production security.
