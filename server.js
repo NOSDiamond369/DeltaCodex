@@ -89,11 +89,11 @@ const adminServer = net.createServer(socket => {
   socket.on('timeout', () => socket.destroy());
   socket.on('data', chunk => {
     request += chunk.toString('utf8');
-    if (request.length > 64) { socket.end('ERR request too large\\n'); return; }
-    const newline = request.indexOf('\\n');
+    if (request.length > 64) { socket.end('ERR request too large\n'); return; }
+    const newline = request.indexOf('\n');
     if (newline < 0) return;
-    if (request.slice(0, newline).trim() !== 'show-access-key') { socket.end('ERR unknown command\\n'); return; }
-    socket.end(`${TOKEN}\\n`);
+    if (request.slice(0, newline).trim() !== 'show-access-key') { socket.end('ERR unknown command\n'); return; }
+    socket.end(`${TOKEN}\n`);
   });
   socket.on('error', () => {});
 });
