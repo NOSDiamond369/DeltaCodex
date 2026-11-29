@@ -135,7 +135,7 @@ A successful run exits 0 and prints nothing. If it fails, do not disable Docker 
 
 ## GitHub usage
 
-Use HTTPS remotes such as `https://github.com/OWNER/REPO.git`. Codex receives a credential-helper command that queries a loopback-only broker. The broker returns the in-memory GitHub token only for HTTPS requests to `github.com`. Disconnecting GitHub clears the token immediately. SSH remotes are not authenticated by this broker.
+Use HTTPS remotes such as `https://github.com/OWNER/REPO.git`. Codex receives a credential-helper command that queries a loopback-only broker. The broker returns the in-memory GitHub token only for HTTPS requests to `github.com`. The Device Flow requests the `repo` scope for private-repository support. Git commands launched by Codex can exercise that grant; the helper does not make the token secret from the agent. Disconnecting GitHub clears the token immediately. Revoke the OAuth grant in GitHub Settings to remove it fully. SSH remotes are not authenticated by this broker.
 
 ## Known SIWC preview constraints
 
