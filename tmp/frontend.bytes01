@@ -1,0 +1,54 @@
+tate)) return;
+  const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${protocol}://${location.host}/ws`);
+  state.ws = ws;
+  ws.onopen = () => {
+    state.connected = true;
+    ws.send(JSON.stringify({ type: 'auth', token: state.token }));
+    setConnection(false);
+  };
+  ws.onmessage = event => {
+    let message;
+    try { message = JSON.parse(event.data); } catch { return; }
+    if (message.type === 'authenticated') {
+      state.authenticated = true;
+      checkAccount();
+      return;
+    }
+    if (message.type === 'provider-status') { checkAccount(); return; }
+    if (message.type === 'rpc-result' || message.type === 'rpc-error') {
+      const pending = state.pending.get(message.requestId);
+      if (!pending) return;
+      state.pending.delete(message.requestId);
+      message.type === 'rpc-error' ? pending.reject(new Error(message.error)) : pending.resolve(message.result);
+      return;
+    }
+    if (message.type === 'status') {
+      state.ready = Boolean(message.ready);
+      setConnection(state.ready);
+      if (state.ready) {
+        loadModels();
+        loadHistory();
+        checkAccount();
+        if (!state.restored) { state.restored = true; restoreLastThread(); }
+      }
+      return;
+    }
+    if (message.type === 'server-request') { showApproval(message); return; }
+    if (message.type === 'event') { handleEvent(message.method, message.params || {}); return; }
+    if (message.type === 'error') toast(message.error || 'Codex error');
+    if (message.type === 'diagnostic') console.debug('[Codex]', message.text);
+  };
+  ws.onclose = event => {
+    state.connected = false;
+    state.authenticated = false;
+    state.ready = false;
+    state.restored = false;
+    state.busy = false;
+    state.turnId = null;
+    setBusy(false);
+    setConnection(false);
+    for (const pending of state.pending.values()) pending.reject(new Error('Connection closed'));
+    state.pending.clear();
+    if (event.code === 4401) {
+      sta
