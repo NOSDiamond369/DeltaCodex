@@ -350,4 +350,122 @@ async function refreshCodexSession(session) {
   const task = (async () => {
     const config = await getOidc();
     if (siwcSession !== session) return;
-    const response = await fetch(config
+    const response = await fetch(config.token_endpoint, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', client_id: session.clientId, refresh_token: session.refreshToken, resource: 'https://api.openai.com/v1' })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.access_token || !data.refresh_token) throw new Error(data.error_description || data.error || 'OpenAI token refresh failed. Sign in again.');
+    const access = await jwtVerify(data.access_token, jwks, { issuer: config.issuer, audience: 'https://api.openai.com/v1' });
+    if (siwcSession !== session) return;
+    if (access.payload.client_id !== session.clientId || access.payload.sub !== session.accountId || !access.payload.exp) throw new Error('Refreshed token identity did not match the connected account.');
+    const refreshedScopes = new Set(String(data.scope || access.payload.scope || '').split(/\s+/).filter(Boolean));
+    if (!refreshedScopes.has('chatgpt.tokens.use.direct')) throw new Error('The refreshed token no longer grants ChatGPT plan usage.');
+    session.accessToken = data.access_token;
+    session.refreshToken = data.refresh_token;
+    session.expiresAt = access.payload.exp * 1000;
+    scheduleRefresh();
+    const current = child;
+    if (current) current.kill('SIGTERM');
+    else startCodex();
+  })();
+  refreshPromise = task;
+  refreshPromiseSession = session;
+  try { await task; }
+  finally {
+    if (refreshPromise === task) {
+      refreshPromise = null;
+      refreshPromiseSession = null;
+    }
+  }
+}
+function handleRefreshFailure(error, expectedSession = siwcSession) {
+  if (!expectedSession || siwcSession !== expectedSession) return;
+  codexError = `ChatGPT session refresh failed: ${error.message}`;
+  emit({ type: 'error', error: codexError });
+  const old = siwcSession;
+  siwcSession = null;
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  stopCodex('ChatGPT session expired. Sign in again.');
+  if (old) void revokeRefreshToken(old.refreshToken, old.clientId);
+  emit({ type: 'provider-status', provider: 'codex', connected: false });
+}
+async function revokeRefreshToken(refreshToken, clientId) {
+  try {
+    const config = await getOidc();
+    const response = await fetch(config.revocation_endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: refreshToken, token_type_hint: 'refresh_token', client_id: clientId }),
+      signal: AbortSignal.timeout(5_000)
+    });
+    return response.status === 200;
+  } catch { return false; }
+}
+
+app.get('/health', (_req, res) => res.status(200).json({ ok: true, codexReady, codexConnected: Boolean(siwcSession) }));
+app.use(express.static(path.join(process.cwd(), 'public'), { index: 'index.html', etag: true, maxAge: 0 }));
+
+// Pairing routes are public only to a high-entropy, short-lived, one-time secret.
+app.post('/api/siwc/pair/info', async (req, res) => {
+  const pairCode = String(req.headers['x-deltacodex-pair'] || '');
+  const entry = siwcPairSessions.get(digest(pairCode));
+  if (!entry || Date.now() > entry.expiresAt) return res.status(401).json({ error: 'Pairing code is invalid or expired.' });
+  res.json({ hostId: metadata.hostId, clientId: metadata.clientId, appName: APP_NAME });
+});
+app.post('/api/siwc/pair/import', async (req, res) => {
+  const pairCode = String(req.headers['x-deltacodex-pair'] || '');
+  const key = digest(pairCode);
+  const pairing = siwcPairSessions.get(key);
+  if (!pairing || Date.now() > pairing.expiresAt) { siwcPairSessions.delete(key); return res.status(401).json({ error: 'Pairing code is invalid, expired, or already used.' }); }
+  try {
+    const verified = await verifySiwcBundle(req.body, metadata.clientId);
+    siwcPairSessions.delete(key);
+    saveMetadata({ ...metadata, clientId: verified.clientId });
+    siwcSession = verified;
+    scheduleRefresh();
+    if (child) child.kill('SIGTERM'); else startCodex();
+    emit({ type: 'provider-status', provider: 'codex', connected: true });
+    res.json({ connected: true, account: { email: verified.email }, expiresAt: verified.expiresAt });
+  } catch (error) {
+    res.status(400).json({ error: error.message || 'ChatGPT sign-in validation failed.' });
+  }
+});
+
+app.use('/api', authenticate);
+const upload = multer({
+  dest: UPLOAD_DIR,
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: MAX_UPLOAD_FILES, fields: 0, parts: MAX_UPLOAD_FILES, fieldNameSize: 100, fieldArrayIndexLimit: 0 },
+  fileFilter: (_req, file, cb) => {
+    if (!file.originalname || file.originalname.length > 240) return cb(new Error('Invalid file name'));
+    cb(null, true);
+  }
+});
+app.post('/api/siwc/pair/create', (_req, res) => {
+  if (siwcSession) return res.status(409).json({ error: 'ChatGPT is already connected. Disconnect first to replace the session.' });
+  for (const [key, value] of siwcPairSessions) if (Date.now() > value.expiresAt) siwcPairSessions.delete(key);
+  const pairCode = createPairingCode();
+  siwcPairSessions.set(digest(pairCode), { expiresAt: Date.now() + 10 * 60_000 });
+  res.json({ pairCode, expiresIn: 600, hostId: metadata.hostId });
+});
+app.get('/api/siwc/status', (_req, res) => res.json({
+  connected: Boolean(siwcSession),
+  account: siwcSession ? { email: siwcSession.email } : null,
+  expiresAt: siwcSession?.expiresAt || null,
+  codexReady
+}));
+app.post('/api/siwc/disconnect', async (_req, res) => {
+  const previous = siwcSession;
+  siwcSession = null;
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  refreshDue = false;
+  stopCodex();
+  siwcPairSessions.clear();
+  const revoked = previous ? await revokeRefreshToken(previous.refreshToken, previous.clientId) : true;
+  emit({ type: 'provider-status', provider: 'codex', connected: false });
+  res.json({ connected: false, revocationConfirmed: revoked });
+});
+app.post('/api/upload', upload.array('files', MAX_UPLOAD_FILES), (req, res) => {
