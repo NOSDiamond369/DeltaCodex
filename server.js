@@ -409,3 +409,100 @@ app.get('/health', (_req, res) => res.status(200).json({ ok: true, codexReady, c
 app.use(express.static(path.join(process.cwd(), 'public'), { index: 'index.html', etag: true, maxAge: 0 }));
 
 // Pairing routes are public only to a high-entropy, short-lived, one-time secret.
+app.post('/api/siwc/pair/info', async (req, res) => {
+  const pairCode = String(req.headers['x-deltacodex-pair'] || '');
+  const entry = siwcPairSessions.get(digest(pairCode));
+  if (!entry || Date.now() > entry.expiresAt) return res.status(401).json({ error: 'Pairing code is invalid or expired.' });
+  res.json({ hostId: metadata.hostId, clientId: metadata.clientId, appName: APP_NAME });
+});
+app.post('/api/siwc/pair/import', async (req, res) => {
+  const pairCode = String(req.headers['x-deltacodex-pair'] || '');
+  const key = digest(pairCode);
+  const pairing = siwcPairSessions.get(key);
+  if (!pairing || Date.now() > pairing.expiresAt) { siwcPairSessions.delete(key); return res.status(401).json({ error: 'Pairing code is invalid, expired, or already used.' }); }
+  try {
+    const verified = await verifySiwcBundle(req.body, metadata.clientId);
+    siwcPairSessions.delete(key);
+    saveMetadata({ ...metadata, clientId: verified.clientId });
+    siwcSession = verified;
+    scheduleRefresh();
+    if (child) child.kill('SIGTERM'); else startCodex();
+    emit({ type: 'provider-status', provider: 'codex', connected: true });
+    res.json({ connected: true, account: { email: verified.email }, expiresAt: verified.expiresAt });
+  } catch (error) {
+    res.status(400).json({ error: error.message || 'ChatGPT sign-in validation failed.' });
+  }
+});
+
+app.use('/api', authenticate);
+const upload = multer({
+  dest: UPLOAD_DIR,
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: MAX_UPLOAD_FILES, fields: 0, parts: MAX_UPLOAD_FILES, fieldNameSize: 100, fieldArrayIndexLimit: 0 },
+  fileFilter: (_req, file, cb) => {
+    if (!file.originalname || file.originalname.length > 240) return cb(new Error('Invalid file name'));
+    cb(null, true);
+  }
+});
+app.post('/api/siwc/pair/create', (_req, res) => {
+  if (siwcSession) return res.status(409).json({ error: 'ChatGPT is already connected. Disconnect first to replace the session.' });
+  for (const [key, value] of siwcPairSessions) if (Date.now() > value.expiresAt) siwcPairSessions.delete(key);
+  const pairCode = createPairingCode();
+  siwcPairSessions.set(digest(pairCode), { expiresAt: Date.now() + 10 * 60_000 });
+  res.json({ pairCode, expiresIn: 600, hostId: metadata.hostId });
+});
+app.get('/api/siwc/status', (_req, res) => res.json({
+  connected: Boolean(siwcSession),
+  account: siwcSession ? { email: siwcSession.email } : null,
+  expiresAt: siwcSession?.expiresAt || null,
+  codexReady
+}));
+app.post('/api/siwc/disconnect', async (_req, res) => {
+  const previous = siwcSession;
+  siwcSession = null;
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  refreshDue = false;
+  stopCodex();
+  siwcPairSessions.clear();
+  const revoked = previous ? await revokeRefreshToken(previous.refreshToken, previous.clientId) : true;
+  emit({ type: 'provider-status', provider: 'codex', connected: false });
+  res.json({ connected: false, revocationConfirmed: revoked });
+});
+app.post('/api/upload', upload.array('files', MAX_UPLOAD_FILES), (req, res) => {
+  const files = (req.files || []).map(file => ({
+    id: path.basename(file.filename),
+    name: path.basename(file.originalname.replace(/[\\/\0]/g, '_')).replace(/[\u0000-\u001f\u007f]/g, '_'),
+    mime: file.mimetype,
+    size: file.size,
+    path: path.resolve(file.path)
+  }));
+  res.json({ files });
+});
+app.delete('/api/upload/:id', (req, res) => {
+  const id = req.params.id;
+  if (!/^[a-f0-9-]{1,128}$/i.test(id)) return res.status(400).json({ error: 'Invalid attachment ID.' });
+  const filePath = path.resolve(UPLOAD_DIR, id);
+  if (!filePath.startsWith(`${UPLOAD_DIR}${path.sep}`)) return res.status(400).json({ error: 'Invalid attachment path.' });
+  if (!existsSync(filePath)) return res.status(204).end();
+  const info = statSync(filePath);
+  if (!info.isFile()) return res.status(400).json({ error: 'Invalid attachment.' });
+  unlinkSync(filePath);
+  res.status(204).end();
+});
+
+// Private GitHub credential broker. It is reachable only inside this container's
+// loopback namespace and is not routed through the public HTTP/WebSocket server.
+const credentialBroker = express();
+credentialBroker.use(express.text({ type: '*/*', limit: '4kb' }));
+credentialBroker.post('/credential', (req, res) => {
+  const input = String(req.body || '');
+  const host = input.match(/^host=(.+)$/m)?.[1]?.trim().toLowerCase();
+  const protocol = input.match(/^protocol=(.+)$/m)?.[1]?.trim().toLowerCase();
+  if (host !== 'github.com' || protocol !== 'https' || !githubAccessToken) return res.status(204).end();
+  res.type('text/plain').send(`username=x-access-token\npassword=${githubAccessToken}\n\n`);
+});
+const credentialServer = credentialBroker.listen(GIT_HELPER_PORT, '127.0.0.1', () => {
+  console.log(`Git credential broker listening on 127.0.0.1:${GIT_HELPER_PORT}`);
+});
+app.post('/api/github/device', async (_req, res) => {
+  if (!GITHUB_CLIENT_ID) return res.status(503).json({ error: 'GitHub OAuth client ID is not configured. Set GITHUB_CLIENT_ID in the server environment.' });
