@@ -117,7 +117,7 @@ For future sign-ins, the same server host ID and issued client ID are reused. Th
 - Protect the server with a firewall and keep the OS, Docker, Node, and Codex CLI updated.
 - Do not enable shell/terminal panels in the web UI or expose the App Server WebSocket directly. DeltaCodex proxies the App Server over local stdio.
 - Treat `/workspace` as executable code. Review changes and keep backups.
-- The `codex-data` volume contains conversation state and Codex configuration. The `app-data` volume contains only the opaque host ID and non-secret issued SIWC client ID. The `workspace-data` volume contains repository files and attachments. None of these volumes contains provider authentication tokens.
+- The `codex-data` volume contains conversation state and Codex configuration. The `app-data` volume contains the opaque host ID, non-secret issued SIWC client ID, and non-secret permissions-initialization marker. The `workspace-data` volume contains repository files and attachments. None of these volumes contains provider authentication tokens.
 
 ### Migration from 0.2.x
 
