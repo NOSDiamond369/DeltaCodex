@@ -202,4 +202,152 @@ async function verifySiwcBundle(bundle, expectedClientId = null) {
   for (const required of ['openid', 'offline_access', 'resource.invoke', 'chatgpt.tokens.use.direct']) {
     if (!granted.has(required)) throw new Error(`OpenAI did not grant the required ${required} permission.`);
   }
-  if (!access.payload.exp || access.payload.exp * 1000 <= Date.now()) throw new Error('The supplied access token has expired.');
+  if (!access.payload.exp || access.payload.exp * 1000 <= Date.now()) throw new Error('The supplied access token has expired.'););
+  return {
+    clientId,
+    accessToken,
+    refreshToken,
+    accountId: id.payload.sub,
+    email: typeof id.payload.email === 'string' ? id.payload.email : null,
+    expiresAt: access.payload.exp * 1000,
+    scope: [...granted]
+  };
+}
+function startCodex() {
+  if (stopping || child || !siwcSession) return;
+  codexReady = false;
+  codexError = null;
+  emit({ type: 'status', ready: false });
+  const codexEnv = {
+    PATH: process.env.PATH || '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    HOME: CODEX_GIT_HOME,
+    LANG: process.env.LANG || 'C.UTF-8',
+    CODEX_HOME,
+    CODEX_WORKSPACE: WORKSPACE,
+    GIT_CONFIG_GLOBAL: GIT_CONFIG_PATH,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    ACCESS_TOKEN: siwcSession.accessToken
+  };
+  if (process.env.SSL_CERT_FILE) codexEnv.SSL_CERT_FILE = process.env.SSL_CERT_FILE;
+  const providerArgs = [
+    'app-server', '--listen', 'stdio://',
+    '-c', 'model_provider="openai_chatgpt_plan"',
+    '-c', 'model_providers.openai_chatgpt_plan.name="ChatGPT plan"',
+    '-c', 'model_providers.openai_chatgpt_plan.base_url="https://api.openai.com/v1"',
+    '-c', 'model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"',
+    '-c', 'model_providers.openai_chatgpt_plan.wire_api="responses"',
+    '-c', 'model_providers.openai_chatgpt_plan.requires_openai_auth=false',
+    '-c', 'model_providers.openai_chatgpt_plan.supports_websockets=false',
+    '-c', 'shell_environment_policy.inherit=\"core\"',
+    '-c', 'shell_environment_policy.ignore_default_excludes=false',
+    '-c', 'allow_login_shell=false'
+  ];
+  const current = spawn(CODEX_BIN, providerArgs, { cwd: WORKSPACE, env: codexEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+  child = current;
+  const lines = readline.createInterface({ input: current.stdout });
+  lines.on('line', line => {
+    let message;
+    try { message = JSON.parse(line); }
+    catch { emit({ type: 'diagnostic', text: line.slice(0, 1000) }); return; }
+    if (message.method && message.id !== undefined) {
+      pendingServerRequests.set(message.id, { method: message.method, params: message.params || {} });
+      emit({ type: 'server-request', id: message.id, method: message.method, params: message.params || {} });
+      return;
+    }
+    if (message.id !== undefined && pendingRpc.has(message.id)) {
+      const pending = pendingRpc.get(message.id);
+      pendingRpc.delete(message.id);
+      clearTimeout(pending.timer);
+      if (message.error) pending.reject(new Error(message.error.message || 'Codex request failed'));
+      else pending.resolve(message.result);
+      return;
+    }
+    if (message.method) {
+      if (message.method === 'turn/started') codexBusy = true;
+      if (['turn/completed', 'turn/failed', 'turn/interrupted'].includes(message.method)) {
+        codexBusy = false;
+        if (refreshDue) refreshCurrentSession();
+      }
+      emit({ type: 'event', method: message.method, params: message.params || {} });
+    }
+  });
+  current.stderr.on('data', chunk => emit({ type: 'diagnostic', text: redactDiagnostic(chunk.toString()).slice(0, 1000) }));
+  current.on('error', error => {
+    codexError = `Could not start Codex App Server: ${error.message}`;
+    emit({ type: 'error', error: codexError });
+  });
+  current.on('exit', (code, signal) => {
+    if (child === current) child = null;
+    codexReady = false;
+    codexBusy = false;
+    rejectPending('Codex App Server exited');
+    pendingServerRequests.clear();
+    emit({ type: 'status', ready: false, code, signal });
+    if (!stopping && siwcSession) {
+      codexError = `Codex App Server exited (code ${code ?? 'unknown'}, signal ${signal ?? 'none'}). Restarting.`;
+      emit({ type: 'error', error: codexError });
+      restartTimer = setTimeout(() => { restartTimer = null; startCodex(); }, restartDelay);
+      restartTimer.unref();
+      restartDelay = Math.min(restartDelay * 2, 15000);
+    }
+  });
+  (async () => {
+    try {
+      await rpc('initialize', { clientInfo: { name: APP_NAME, title: APP_NAME, version: VERSION }, capabilities: { experimentalApi: true } }, 30000);
+      sendApp({ method: 'initialized', params: {} });
+      if (child === current && current.exitCode === null) {
+        codexError = null;
+        codexReady = true;
+        restartDelay = 1500;
+        emit({ type: 'status', ready: true });
+      }
+    } catch (error) {
+      codexError = `Codex initialization failed: ${error.message}`;
+      emit({ type: 'error', error: codexError });
+      if (child === current && current.exitCode === null) current.kill('SIGTERM');
+    }
+  })();
+}
+function stopCodex(reason = 'Codex disconnected') {
+  clearTimeout(restartTimer);
+  restartTimer = null;
+  codexReady = false;
+  codexBusy = false;
+  rejectPending(reason);
+  pendingServerRequests.clear();
+  const current = child;
+  if (current) current.kill('SIGTERM');
+  emit({ type: 'status', ready: false });
+}
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  refreshDue = false;
+  if (!siwcSession) return;
+  // Refresh five minutes before the one-hour access token expiry.
+  const delay = Math.max(10_000, siwcSession.expiresAt - Date.now() - 5 * 60_000);
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    if (codexBusy) { refreshDue = true; return; }
+    refreshCurrentSession();
+  }, delay);
+  refreshTimer.unref();
+}
+function refreshCurrentSession() {
+  const expectedSession = siwcSession;
+  if (!expectedSession) return;
+  refreshCodexSession(expectedSession).catch(error => handleRefreshFailure(error, expectedSession));
+}
+async function refreshCodexSession(session) {
+  if (!session || siwcSession !== session) return;
+  if (refreshPromise) {
+    if (refreshPromiseSession === session) return refreshPromise;
+    await refreshPromise.catch(() => {});
+    if (siwcSession !== session) return;
+  }
+  refreshDue = false;
+  const task = (async () => {
+    const config = await getOidc();
+    if (siwcSession !== session) return;
+    const response = await fetch(config
