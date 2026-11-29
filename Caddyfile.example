@@ -1,0 +1,6 @@
+# Add this site to your existing Caddy configuration.
+# Replace the hostname with the DNS name pointed at this server.
+codex.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:3080
+}

@@ -1,0 +1,41 @@
+services:
+  deltacodex:
+    build:
+      context: .
+      args:
+        CODEX_VERSION: ${CODEX_VERSION:-0.172.0}
+    container_name: deltacodex
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 10s
+    environment:
+      APP_TOKEN: ${APP_TOKEN:?Set APP_TOKEN in .env}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN to your HTTPS origin}
+      CODEX_HOME: /data/codex
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      CODEX_WORKSPACE: /workspace
+      HOST: 0.0.0.0
+      PORT: 3080
+    volumes:
+      - codex-data:/data/codex
+      - ./workspace:/workspace
+    ports:
+      - "127.0.0.1:3080:3080"
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    ulimits:
+      core:
+        soft: 0
+        hard: 0
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:3080/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
+volumes:
+  codex-data:

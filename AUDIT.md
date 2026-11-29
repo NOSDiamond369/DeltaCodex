@@ -1,0 +1,46 @@
+# DeltaCodex 0.3.0 — implementation and release audit
+
+Date: 2026-11-29  
+Scope: source review, SIWC integration review, credential lifecycle review, static validation, package validation.
+
+## 0.3.0 changes
+
+- Rebranded the project as DeltaCodex and retained the dark-first, cyan/purple, responsive chat UI.
+- Replaced Codex App Server's built-in ChatGPT authentication with the documented SIWC external-token Responses provider configuration.
+- Added a local loopback OAuth helper with state, nonce, PKCE S256, ID-token validation and a one-time HTTPS transfer to the VM.
+- Added server-side validation of the token bundle, one-hour access-token renewal, serialized refresh, process restart with the new `ACCESS_TOKEN`, and thread continuity through App Server storage.
+- Kept access, refresh, ID and GitHub tokens plus OAuth device/pairing codes in volatile process memory only. Persist only the stable opaque host ID and issued SIWC client registration ID, neither of which is an authentication token.
+- Narrowed the Codex child-process environment to an explicit allowlist so the app access key and unrelated container secrets are not inherited. Codex shell tools are configured for core-only inheritance, with token/key/secret exclusions retained.
+- Isolated GitHub credential delivery behind a loopback-only credential broker and a separate helper process; Git credentials are not embedded in Codex environment variables or Git config.
+- Removed the one-time SIWC pairing code from the helper command line; the local helper prompts for it interactively so it is not copied into shell history or process arguments. Added diagnostic redaction for known live tokens and bearer authorization values.
+- Pinned the Codex CLI build to 0.172.0 and updated the application dependencies to current stable patch versions.
+- Added tests for constant-time comparison behavior, SHA-256 digest generation, one-time pairing code format/entropy and PKCE. Clean SIGTERM performs a bounded best-effort ChatGPT refresh-token revocation; GitHub revocation remains a provider-settings action.
+- Added MIT license, security policy, contribution guide, privacy notice and GitHub Actions validation workflow.
+
+## SIWC documentation alignment
+
+The implementation follows the documented Sign in with ChatGPT open-source registration flow, stable `ext_agent_host_id`, dynamic issued `client_id`, loopback callback, state/nonce/PKCE, required `chatgpt.tokens.use.direct` permission, token validation, refresh grant, and Codex App Server `ACCESS_TOKEN` provider pattern.
+
+**Explicit deviation:** OpenAI's self-hosted-VM procedure describes transfer of a protected credential file to the VM. DeltaCodex uses a one-time HTTPS transfer endpoint and volatile memory-only token handling instead. This stricter variant has not been expressly approved or certified by OpenAI. The project documentation identifies this limitation and recommends obtaining clarification where formal approval is needed.
+
+## Source-level checks
+
+- `node --check` across server, browser client, SIWC helper, Git credential helper, security module and tests.
+- `npm run check`.
+- `npm test`.
+- JSON parse of package metadata and lockfile (when available).
+- HTML parsing and CSS structural validation.
+- YAML parse of Docker Compose and GitHub Actions workflow.
+- Secret scan for credentials, auth files, environment files, node_modules and generated build artifacts.
+- ZIP integrity and source file inventory.
+
+## Not claimed as completed
+
+- Docker image build or container runtime test.
+- Live OpenAI registration, authorization-code exchange, token import, refresh rotation, revocation or actual Codex model turn.
+- Real GitHub Device Flow authorization and clone/push with live credentials.
+- Mobile browser QA on a physical phone.
+- Hetzner deployment, host firewall, swap/crash-dump configuration or bubblewrap preflight.
+- Independent security review or formal OpenAI approval of the memory-only transfer variation.
+
+These are required pre-production gates. Passing local tests does not establish live provider compatibility, legal eligibility, or production security.
