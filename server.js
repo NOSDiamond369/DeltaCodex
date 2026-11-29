@@ -468,4 +468,96 @@ app.post('/api/siwc/disconnect', async (_req, res) => {
   emit({ type: 'provider-status', provider: 'codex', connected: false });
   res.json({ connected: false, revocationConfirmed: revoked });
 });
-app.post('/api/upload', upload.array('files', MAX_UPLOAD_FILES), (req, res) => {
+app.post('/api/upload', upload.array('files', MAX_UPLOAD_FILES), (req, res) => {es) => {
+  const files = (req.files || []).map(file => ({
+    id: path.basename(file.filename),
+    name: path.basename(file.originalname.replace(/[\\/\0]/g, '_')).replace(/[\u0000-\u001f\u007f]/g, '_'),
+    mime: file.mimetype,
+    size: file.size,
+    path: path.resolve(file.path)
+  }));
+  res.json({ files });
+});
+app.delete('/api/upload/:id', (req, res) => {
+  const id = req.params.id;
+  if (!/^[a-f0-9-]{1,128}$/i.test(id)) return res.status(400).json({ error: 'Invalid attachment ID.' });
+  const filePath = path.resolve(UPLOAD_DIR, id);
+  if (!filePath.startsWith(`${UPLOAD_DIR}${path.sep}`)) return res.status(400).json({ error: 'Invalid attachment path.' });
+  if (!existsSync(filePath)) return res.status(204).end();
+  const info = statSync(filePath);
+  if (!info.isFile()) return res.status(400).json({ error: 'Invalid attachment.' });
+  unlinkSync(filePath);
+  res.status(204).end();
+});
+
+// Private GitHub credential broker. It is reachable only inside this container's
+// loopback namespace and is not routed through the public HTTP/WebSocket server.
+const credentialBroker = express();
+credentialBroker.use(express.text({ type: '*/*', limit: '4kb' }));
+credentialBroker.post('/credential', (req, res) => {
+  const input = String(req.body || '');
+  const host = input.match(/^host=(.+)$/m)?.[1]?.trim().toLowerCase();
+  const protocol = input.match(/^protocol=(.+)$/m)?.[1]?.trim().toLowerCase();
+  if (host !== 'github.com' || protocol !== 'https' || !githubAccessToken) return res.status(204).end();
+  res.type('text/plain').send(`username=x-access-token\npassword=${githubAccessToken}\n\n`);
+});
+const credentialServer = credentialBroker.listen(GIT_HELPER_PORT, '127.0.0.1', () => {
+  console.log(`Git credential broker listening on 127.0.0.1:${GIT_HELPER_PORT}`);
+});
+app.post('/api/github/device', async (_req, res) => {
+  if (!GITHUB_CLIENT_ID) return res.status(503).json({ error: 'GitHub OAuth client ID is not configured. Set GITHUB_CLIENT_ID in the server environment.' });
+  try {
+    const response = await fetch('https://github.com/login/device/code', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'DeltaCodex' },
+      body: new URLSearchParams({ client_id: GITHUB_CLIENT_ID, scope: 'repo' })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.device_code) throw new Error(data.error_description || 'GitHub device authorization could not start.');
+    const id = crypto.randomUUID();
+    githubDeviceSessions.set(id, { deviceCode: data.device_code, interval: Math.max(5, Number(data.interval) || 5), expiresAt: Date.now() + Number(data.expires_in || 900) * 1000, lastPoll: 0 });
+    res.json({ id, userCode: data.user_code, verificationUri: data.verification_uri, interval: Math.max(5, Number(data.interval) || 5), expiresIn: Number(data.expires_in) || 900 });
+  } catch (error) { res.status(502).json({ error: error.message }); }
+});
+app.post('/api/github/poll', async (req, res) => {
+  const id = String(req.body?.id || '');
+  const session = githubDeviceSessions.get(id);
+  if (!session) return res.status(404).json({ error: 'GitHub sign-in session expired. Start again.' });
+  if (Date.now() > session.expiresAt) { githubDeviceSessions.delete(id); return res.status(410).json({ error: 'GitHub device code expired. Start again.' }); }
+  if (Date.now() - session.lastPoll < session.interval * 1000 - 250) return res.json({ status: 'pending' });
+  session.lastPoll = Date.now();
+  try {
+    const response = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'DeltaCodex' },
+      body: new URLSearchParams({ client_id: GITHUB_CLIENT_ID, device_code: session.deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' })
+    });
+    const data = await response.json();
+    if (data.error === 'authorization_pending') return res.json({ status: 'pending' });
+    if (data.error === 'slow_down') { session.interval += 5; return res.json({ status: 'pending', interval: session.interval }); }
+    if (data.error) { githubDeviceSessions.delete(id); return res.json({ status: 'failed', error: data.error_description || data.error }); }
+    if (!response.ok || !data.access_token) throw new Error('GitHub token exchange failed.');
+    const nextToken = data.access_token;
+    const userResponse = await fetch('https://api.github.com/user', { headers: { Authorization: `Bearer ${nextToken}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'DeltaCodex' } });
+    if (!userResponse.ok) throw new Error('GitHub account verification failed.');
+    const user = await userResponse.json();
+    githubAccessToken = nextToken;
+    githubAccount = { login: user.login, avatarUrl: user.avatar_url };
+    githubDeviceSessions.delete(id);
+    return res.json({ status: 'connected', account: githubAccount });
+  } catch (error) { res.status(502).json({ error: error.message }); }
+});
+app.get('/api/github/status', (_req, res) => res.json({ connected: Boolean(githubAccessToken), account: githubAccount }));
+app.post('/api/github/disconnect', (_req, res) => { githubAccessToken = null; githubAccount = null; githubDeviceSessions.clear(); res.json({ connected: false }); });
+
+const allowedMethods = new Set([
+  'model/list', 'collaborationMode/list', 'thread/list', 'thread/turns/list', 'thread/items/list',
+  'thread/start', 'thread/resume', 'turn/start', 'turn/interrupt'
+]);
+const server = app.listen(PORT, HOST, () => console.log(`${APP_NAME} ${VERSION} listening on http://${HOST}:${PORT}`));
+const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+server.on('upgrade', (req, socket, head) => {
+  let url;
+  try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); }
+  catch { socket.destroy(); return; }
+  if (url.pathname !== '/ws'
