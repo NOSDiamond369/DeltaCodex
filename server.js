@@ -894,7 +894,9 @@ wss.on('connection', ws => {
       return;
     }
     try {
-      const result = await rpc(message.method, message.params || {}, 10 * 60 * 1000);
+      const params = message.params || {};
+      const result = await rpc(message.method, params, 10 * 60 * 1000);
+      if (message.method === 'turn/start') registerActiveTurn(params.threadId, result.turn?.id);
       sendToSocket(ws, { type: 'rpc-result', requestId: message.requestId, result });
     } catch (error) { sendToSocket(ws, { type: 'rpc-error', requestId: message.requestId, error: error.message }); }
   });
