@@ -224,6 +224,9 @@ input,textarea,select{color:var(--text)}
 .activity-empty p{margin:5px 0 0;color:#70829a;font-size:9px}
 .page-footer{display:flex;justify-content:space-between;gap:15px;margin-top:25px;padding-top:12px;border-top:1px solid var(--line-soft);color:#596c86;font-size:8px;letter-spacing:1px;font-weight:700}
 .direct-page{min-height:0}
+.direct-toolbar{width:min(900px,100%);display:flex;align-items:center;justify-content:space-between;gap:16px;padding:22px 30px 0}
+.direct-toolbar-title{margin-top:5px;font-size:16px;font-weight:700;letter-spacing:-.4px}
+.direct-toolbar-title span{font-size:10px;font-weight:500;color:#71849f;letter-spacing:.2px}
 .chat-area{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;overflow:hidden}
 .messages{width:min(900px,100%);flex:1;overflow:auto;padding:36px 30px 20px;display:flex;flex-direction:column;gap:22px}
 .message{display:flex;gap:13px;align-items:flex-start}
@@ -374,7 +377,7 @@ input,textarea,select{color:var(--text)}
   .dispatch-targets{grid-template-columns:repeat(2,minmax(0,1fr))}
   .page-footer{font-size:7px;line-height:1.5}
   .page-footer span:last-child{display:none}
-  .direct-page .messages{padding:20px 14px}
+  .direct-toolbar{padding:15px 14px 0}.direct-toolbar-title{font-size:14px}.direct-page .messages{padding:20px 14px}
   .composer-wrap{padding:0 10px max(12px,env(safe-area-inset-bottom))}
   .composer-tools{gap:5px;padding:8px 8px 3px}
   .composer-tools select{max-width:34%;font-size:9px;padding:7px 5px}
