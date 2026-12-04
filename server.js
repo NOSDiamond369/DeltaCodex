@@ -220,6 +220,7 @@ let refreshPromise = null;
 let refreshPromiseSession = null;
 let codexBusy = false;
 const activeCodexTurns = new Set();
+const completedCodexTurns = new Set();
 const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID || '';
 let oidcPromise = null;
 let jwks = null;
@@ -432,10 +433,13 @@ function startCodex() {
       const eventThreadId = params.threadId || params.turn?.threadId;
       const eventTurnId = params.turn?.id || params.turnId;
       const turnKey = eventThreadId && eventTurnId ? `${eventThreadId}:${eventTurnId}` : null;
-      if (message.method === 'turn/started' && turnKey) activeCodexTurns.add(turnKey);
+      if (message.method === 'turn/started' && turnKey && !completedCodexTurns.has(turnKey)) activeCodexTurns.add(turnKey);
       if (['turn/completed', 'turn/failed', 'turn/interrupted'].includes(message.method)) {
-        if (turnKey) activeCodexTurns.delete(turnKey);
-        else if (eventThreadId) {
+        if (turnKey) {
+          activeCodexTurns.delete(turnKey);
+          completedCodexTurns.add(turnKey);
+          if (completedCodexTurns.size > 512) completedCodexTurns.delete(completedCodexTurns.values().next().value);
+        } else if (eventThreadId) {
           for (const key of activeCodexTurns) if (key.startsWith(eventThreadId + ':')) activeCodexTurns.delete(key);
         }
       }
@@ -725,7 +729,8 @@ function agentSandbox(workspace) {
 
 function registerActiveTurn(threadId, turnId) {
   if (!threadId || !turnId) return;
-  activeCodexTurns.add(`${threadId}:${turnId}`);
+  const key = `${threadId}:${turnId}`;
+  if (!completedCodexTurns.has(key)) activeCodexTurns.add(key);
   codexBusy = activeCodexTurns.size > 0;
 }
 
@@ -1137,6 +1142,7 @@ function shutdown() {
   siwcPairSessions.clear();
   interruptRunningAgents('server-shutdown');
   activeCodexTurns.clear();
+  completedCodexTurns.clear();
   codexBusy = false;
   rejectPending('Server shutting down');
   for (const ws of wss.clients) ws.close(1001, 'Server shutting down');
