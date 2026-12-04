@@ -64,7 +64,7 @@ Official references:
 
 Choose **Continue with ChatGPT**, not an API key. Codex App Server uses the SIWC ChatGPT-plan provider, so eligible requests consume the connected ChatGPT plan's Codex allowance and any plan credits that apply. DeltaCodex does not ask for an API key and does not configure API billing. Each worker runs as a separate thread under the one owner's connected session. Multiple active workers can consume the owner's plan allowance faster than a single chat.
 
-The local helper is a one-time setup action: it completes the browser OAuth callback, securely transfers the validated session to the server, and exits. The laptop/Chromebook does not execute tasks and does not need to remain online. The server manages access-token refresh while its process remains running. The current credential design keeps the rotating tokens in RAM only; if the DeltaCodex service process restarts or loses its session, sign in again. This intentionally favors non-persistent provider secrets over surviving a process restart.
+The local helper is a one-time setup action: it completes the browser OAuth callback, securely transfers the validated session to the server, and exits. The laptop/Chromebook does not execute tasks and does not need to remain online. The server stores the rotating SIWC credential bundle in `app-data/siwc-credentials.json`, with the `app-data` directory restricted to mode `0700` and the credential file atomically written with mode `0600`. The Codex worker UID cannot read this volume. On service start, DeltaCodex refreshes the saved session before starting App Server; refresh-token rotation is serialized and the latest token is atomically persisted. A clean service or container restart preserves the session. Use **Connections → Disconnect** to revoke the refresh token and delete the server-side credential file. Protect server backups containing `app-data` with encryption and keep them under your control.
 
 ### SIWC and background-work boundary
 
@@ -147,7 +147,7 @@ For future sign-ins, the same server host ID and issued client ID are reused. Th
 - Protect the server with a firewall and keep the OS, Docker, Node, and Codex CLI updated.
 - Do not enable shell/terminal panels in the web UI or expose the App Server WebSocket directly. DeltaCodex proxies the App Server over local stdio.
 - Treat `/workspace` as executable code. Review changes and keep backups.
-- The `codex-data` volume contains conversation state and Codex configuration. The `app-data` volume contains the opaque host ID, non-secret issued SIWC client ID, and non-secret permissions-initialization marker. The `workspace-data` volume contains direct-session files and attachments. The `dex-workspaces` volume contains each worker's private project directory. None of these volumes contains provider authentication tokens.
+- The `codex-data` volume contains conversation state and Codex configuration. The `app-data` volume contains the opaque host ID, non-secret issued SIWC client ID, and non-secret permissions-initialization marker. The `workspace-data` volume contains direct-session files and attachments. The `dex-workspaces` volume contains each worker's private project directory. The `codex-data`, `workspace-data`, and `dex-workspaces` volumes do not contain provider authentication tokens. The protected ChatGPT credential file is stored only in `app-data`; the optional GitHub token remains in process memory.
 
 ### Migration from 0.2.x
 
@@ -179,7 +179,7 @@ docker compose restart deltacodex
 docker compose down
 ```
 
-Back up `codex-data`, `app-data`, `workspace-data`, and `dex-workspaces` for conversation, registry, direct-workspace, and worker-project continuity. Never include provider tokens in backups. After a DeltaCodex process restart, reconnect ChatGPT and GitHub. Worker threads and project directories persist, but active turns are marked interrupted and require manual resume. The app attempts to revoke the ChatGPT refresh session during a clean shutdown, but cannot do so after a crash or power loss. GitHub authorization is not remotely revoked by the in-app disconnect action or shutdown; remove DeltaCodex access in GitHub Settings → Applications when you want to revoke that grant.
+Back up `codex-data`, `app-data`, `workspace-data`, and `dex-workspaces` for conversation, registry, credential, direct-workspace, and worker-project continuity. Encrypt backups containing `app-data`; that volume includes the protected ChatGPT refresh credentials. A clean service restart preserves the saved session. **Connections → Disconnect** revokes the current refresh token and removes the local credential file. After restart, worker threads and project directories persist, but active turns are marked interrupted and require manual resume. GitHub authorization is not remotely revoked by the in-app disconnect action or shutdown; remove DeltaCodex access in GitHub Settings → Applications when you want to revoke that grant.
 
 ## Development
 
