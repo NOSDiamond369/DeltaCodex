@@ -9,13 +9,14 @@ Scope: source review, SIWC integration review, credential lifecycle review, stat
 - Replaced Codex App Server's built-in ChatGPT authentication with the documented SIWC external-token Responses provider configuration.
 - Added a local loopback OAuth helper with state, nonce, PKCE S256, ID-token validation and a one-time HTTPS transfer to the VM.
 - Added server-side validation of the token bundle, one-hour access-token renewal, serialized refresh, process restart with the new `ACCESS_TOKEN`, and thread continuity through App Server storage.
-- Kept access, refresh, ID and GitHub tokens plus OAuth device/pairing codes in volatile process memory only. Persist only the stable opaque host ID and issued SIWC client registration ID, neither of which is an authentication token.
+- Kept access, refresh, ID and GitHub tokens plus OAuth device/pairing codes in volatile process memory only. The workspace access key is also generated per process in RAM, retrieved only over a mode-0600 Unix socket, and held by the browser in JavaScript memory only. Persist only non-secret runtime metadata: the stable opaque host ID, issued SIWC client registration ID, and a permissions-initialization marker. None is an authentication token.
 - Narrowed the Codex child-process environment to an explicit allowlist so the app access key and unrelated container secrets are not inherited. Codex shell tools are configured for core-only inheritance, with token/key/secret exclusions retained.
-- Isolated GitHub credential delivery behind a loopback-only credential broker and a separate helper process; Git credentials are not embedded in Codex environment variables or Git config.
+- Isolated GitHub credential delivery behind a loopback-only credential broker and a separate helper process; Git credentials are not embedded in Codex environment variables or Git config. The `repo` OAuth grant is intentionally usable by Codex Git commands, so model-requested Git operations can exercise the granted repository permissions; this is not a token-secrecy boundary.
 - Removed the one-time SIWC pairing code from the helper command line; the local helper prompts for it interactively so it is not copied into shell history or process arguments. Added diagnostic redaction for known live tokens and bearer authorization values.
-- Pinned the Codex CLI build to 0.172.0 and updated the application dependencies to current stable patch versions.
-- Added tests for constant-time comparison behavior, SHA-256 digest generation, one-time pairing code format/entropy and PKCE. Clean SIGTERM performs a bounded best-effort ChatGPT refresh-token revocation; GitHub revocation remains a provider-settings action.
-- Added MIT license, security policy, contribution guide, privacy notice and GitHub Actions validation workflow.
+- Enforced a single active SIWC pairing code, consumed before asynchronous token verification, and rejected imports while a ChatGPT session is already connected. Corrected the Codex shell-environment TOML override so it passes a valid quoted string.
+- Pinned Codex CLI 0.172.0 as an unverified candidate and fixed direct application dependency versions. Live package availability and provider compatibility remain build/runtime gates.
+- Added focused test source for constant-time comparison behavior, SHA-256 digest generation, one-time pairing code format/entropy and PKCE. These tests were not run as part of this manual review. Clean SIGTERM performs a bounded best-effort ChatGPT refresh-token revocation; GitHub revocation remains a provider-settings action.
+- Added MIT license, security policy, contribution guide and privacy notice.
 
 ## SIWC documentation alignment
 
@@ -23,24 +24,19 @@ The implementation follows the documented Sign in with ChatGPT open-source regis
 
 **Explicit deviation:** OpenAI's self-hosted-VM procedure describes transfer of a protected credential file to the VM. DeltaCodex uses a one-time HTTPS transfer endpoint and volatile memory-only token handling instead. This stricter variant has not been expressly approved or certified by OpenAI. The project documentation identifies this limitation and recommends obtaining clarification where formal approval is needed.
 
-## Source-level checks
+## Manual review status
 
-- `node --check` across server, browser client, SIWC helper, Git credential helper, security module and tests.
-- `npm run check`.
-- `npm test`.
-- JSON parse of package metadata and lockfile (when available).
-- HTML parsing and CSS structural validation.
-- YAML parse of Docker Compose and GitHub Actions workflow.
-- Secret scan for credentials, auth files, environment files, node_modules and generated build artifacts.
-- ZIP integrity and source file inventory.
+- Source files and the branch delta were inspected through the repository interface.
+- No GitHub Actions, CI jobs, automated test suite, dependency audit, Docker build, or smoke test was run as part of this review.
+- No runtime behavior is claimed as verified. The next validation step is a controlled manual deployment on the target Hetzner host, followed by direct observation of authentication, inference, refresh, Git operations, and sandbox behavior.
 
 ## Not claimed as completed
 
-- Docker image build or container runtime test.
 - Live OpenAI registration, authorization-code exchange, token import, refresh rotation, revocation or actual Codex model turn.
 - Real GitHub Device Flow authorization and clone/push with live credentials.
 - Mobile browser QA on a physical phone.
-- Hetzner deployment, host firewall, swap/crash-dump configuration or bubblewrap preflight.
+- Hetzner deployment, host firewall, host-level swap/crash-dump configuration, and successful Bubblewrap preflight on that host.
 - Independent security review or formal OpenAI approval of the memory-only transfer variation.
+- A committed `package-lock.json` and `npm ci`-based reproducible dependency installation; direct versions are pinned, but transitive dependency resolution is not yet locked.
 
 These are required pre-production gates. Passing local tests does not establish live provider compatibility, legal eligibility, or production security.

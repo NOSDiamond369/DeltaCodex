@@ -5,6 +5,11 @@ import { readFileSync } from 'node:fs';
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const browser = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 const helper = readFileSync(new URL('../scripts/siwc-login.mjs', import.meta.url), 'utf8');
+const admin = readFileSync(new URL('../scripts/admin.mjs', import.meta.url), 'utf8');
+const compose = readFileSync(new URL('../docker-compose.yml', import.meta.url), 'utf8');
+const envExample = readFileSync(new URL('../.env.example', import.meta.url), 'utf8');
+const dockerfile = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
+const entrypoint = readFileSync(new URL('../scripts/entrypoint.sh', import.meta.url), 'utf8');
 
 test('Codex shell subprocesses do not inherit the SIWC bearer token', () => {
   assert.match(server, /shell_environment_policy\.inherit=\\"core\\"/);
@@ -18,14 +23,33 @@ test('the persistent SIWC metadata contains only the host ID and issued client I
   assert.doesNotMatch(server, /writeFileSync\([^;]*(?:accessToken|refreshToken|idToken|githubAccessToken)/s);
 });
 
-test('the browser persists only its workspace key for the tab session and thread ID', () => {
-  assert.match(browser, /sessionStorage\.setItem\('codexRemoteToken'/);
+test('the browser keeps all access credentials in memory and persists only the non-secret thread ID', () => {
+  assert.match(browser, /key:'',/);
+  assert.doesNotMatch(browser, /(?:localStorage|sessionStorage)\.(?:getItem|setItem)\([^)]*(?:token|credential|secret|github|openai)/i);
   assert.match(browser, /localStorage\.setItem\('codexRemoteThread'/);
-  assert.doesNotMatch(browser, /localStorage\.setItem\([^;]*(?:github|openai|accessToken|refreshToken|idToken)/i);
-  assert.doesNotMatch(browser, /sessionStorage\.setItem\([^;]*(?:githubAccessToken|openaiAccessToken|refreshToken|idToken)/i);
+  assert.match(browser, /This connection requests the repo scope/);
+  assert.match(browser, /revoke the OAuth grant in GitHub Settings/);
 });
 
 test('the one-time pairing secret is prompted for, not accepted as a command-line argument', () => {
   assert.match(helper, /prompt\.question\('Paste the one-time pairing code/);
   assert.doesNotMatch(helper, /'--pair'/);
+});
+
+test('the workspace access key is generated in memory and retrieved only through a local socket', () => {
+  assert.match(server, /crypto\.randomBytes\(32\)\.toString\('base64url'\)/);
+  assert.match(server, /adminServer\.listen\(ADMIN_SOCKET_PATH/);
+  assert.match(server, /chmodSync\(ADMIN_SOCKET_PATH, 0o600\)/);
+  assert.match(server, /spawnOptions\.uid = CODEX_UID/);
+  assert.match(server, /META_PATH = path\.join\(APP_DATA/);
+  assert.match(dockerfile, /useradd --system --uid 10001/);
+  assert.match(dockerfile, /CODEX_UID=10001/);
+  assert.match(dockerfile, /USER root:node/);
+  assert.match(entrypoint, /chown -R 10001:1000/);
+  assert.match(compose, /cap_drop:/);
+  assert.match(compose, /SETUID/);
+  assert.match(compose, /SETGID/);
+  assert.match(admin, /show-access-key/);
+  assert.doesNotMatch(compose, /APP_TOKEN/);
+  assert.doesNotMatch(envExample, /^APP_TOKEN=/m);
 });

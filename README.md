@@ -4,7 +4,7 @@
 
 DeltaCodex keeps the interface conversational. Codex runs on your server, works inside a directory you control, and streams its progress back to the browser. The project is open source and designed for one owner per instance.
 
-> **Status:** 0.3.0 is an implementation release candidate. Source checks and automated tests are included. A live SIWC authorization, live Codex inference, real GitHub operations, Docker image build, and Hetzner deployment still require end-to-end verification.
+> **Status:** 0.3.0 is an implementation release candidate. The current review is source-level and manual only. No CI, GitHub Actions, automated tests, dependency audit, Docker build, or live provider checks are being used for this development pass. SIWC authorization, live Codex inference, real GitHub operations, mobile-browser behavior, and Hetzner deployment remain unverified.
 
 ## What it does
 
@@ -51,7 +51,7 @@ The initial implementation requests the `repo` scope because Codex may need to r
 - A DNS name pointed at the server, TLS, and a reverse proxy such as Caddy.
 - A GitHub OAuth App with Device Flow enabled. Configure its public client ID in `.env`.
 - Node.js 22+ on the local computer used for the SIWC sign-in helper.
-- A Codex CLI version compatible with the SIWC Responses provider. Pin a tested version before production use.
+- The image currently pins Codex CLI `0.172.0` as a candidate. Live SIWC compatibility has not yet been verified; validate the pinned version before production use.
 
 ## Deploy
 
@@ -63,17 +63,21 @@ cd /opt/deltacodex
 git clone https://github.com/NOSDiamond369/DeltaCodex.git .
 
 cp .env.example .env
-openssl rand -hex 32
 nano .env
-mkdir -p workspace
 ```
 
-Set `APP_TOKEN` to the generated random value, `PUBLIC_ORIGIN` to your exact HTTPS origin, and `GITHUB_CLIENT_ID` to the public GitHub OAuth App client ID. `CODEX_VERSION` is pinned to the currently validated Codex CLI release `0.172.0`; update it only after validating a new release against the SIWC provider route.
+Set `PUBLIC_ORIGIN` to your exact HTTPS origin and `GITHUB_CLIENT_ID` to your public GitHub OAuth App client ID. No application access key or provider credential is stored in `.env`. `CODEX_VERSION` is pinned to candidate version `0.172.0`; update it only after validating a new release against the SIWC provider route.
 
 ```bash
 docker compose up -d --build
 docker compose ps
+# Retrieve the fresh in-memory workspace access key (prints only on demand):
+docker compose exec deltacodex node scripts/admin.mjs show-access-key
 ```
+
+Paste the returned key into the DeltaCodex login screen. The key is generated in RAM at every process start, exposed only through a mode-0600 Unix socket inside the container, and never written to `.env`, browser storage, logs, or a Docker volume. The browser keeps it in JavaScript memory only. A page reload requires re-entering the key; a server restart rotates it and requires retrieving the new one.
+
+The Codex App Server runs under a separate unprivileged UID. It can read and write the workspace and its own Codex state, but cannot access the broker's private workspace-key socket or the server-owned SIWC registration metadata. The web broker runs as root inside the container with only CHOWN, SETUID, and SETGID capabilities; all other Linux capabilities are dropped, and `no-new-privileges` remains enabled. The `app-data` volume stores the stable host ID, issued public client ID, and a non-secret permissions marker. The entrypoint assigns Codex state and workspace files to the dedicated UID once, then records a non-secret permissions marker.
 
 The container binds to `127.0.0.1:3080` on the host. Keep it behind Caddy:
 
@@ -106,14 +110,14 @@ For future sign-ins, the same server host ID and issued client ID are reused. Th
 ## Credential and host hardening
 
 - Use HTTPS only. The application rejects non-HTTPS public origins except localhost.
-- Use a unique, high-entropy `APP_TOKEN`; do not reuse it as an OAuth token or GitHub credential.
+- The workspace access key is generated per process in RAM and retrieved through a local Unix socket. Do not add a static access key to `.env` or container environment variables.
 - Bind port 3080 to loopback only and expose it through a TLS reverse proxy.
 - Keep the server single-owner. Do not expose an instance to untrusted users or share its access key.
 - Set Docker core-dump limits to zero (included in Compose). Disable host swap or use encrypted swap if the requirement is that credentials must never reach unencrypted disk through paging. The application itself never writes provider tokens to persistent files, but memory-only application handling cannot control hypervisor snapshots, host crash dumps, or unencrypted host swap.
 - Protect the server with a firewall and keep the OS, Docker, Node, and Codex CLI updated.
 - Do not enable shell/terminal panels in the web UI or expose the App Server WebSocket directly. DeltaCodex proxies the App Server over local stdio.
 - Treat `/workspace` as executable code. Review changes and keep backups.
-- The `codex-data` volume contains conversation state, Codex configuration, an opaque host ID, and the non-secret issued SIWC client ID. It must not contain OAuth credentials. The workspace volume contains repository files and attachments.
+- The `codex-data` volume contains conversation state and Codex configuration. The `app-data` volume contains the opaque host ID, non-secret issued SIWC client ID, and non-secret permissions-initialization marker. The `workspace-data` volume contains repository files and attachments. None of these volumes contains provider authentication tokens.
 
 ### Migration from 0.2.x
 
@@ -131,7 +135,7 @@ A successful run exits 0 and prints nothing. If it fails, do not disable Docker 
 
 ## GitHub usage
 
-Use HTTPS remotes such as `https://github.com/OWNER/REPO.git`. Codex receives a credential-helper command that queries a loopback-only broker. The broker returns the in-memory GitHub token only for HTTPS requests to `github.com`. Disconnecting GitHub clears the token immediately. SSH remotes are not authenticated by this broker.
+Use HTTPS remotes such as `https://github.com/OWNER/REPO.git`. Codex receives a credential-helper command that queries a loopback-only broker. The broker returns the in-memory GitHub token only for HTTPS requests to `github.com`. The Device Flow requests the `repo` scope for private-repository support. Git commands launched by Codex can exercise that grant; the helper does not make the token secret from the agent. Disconnecting GitHub clears the token immediately. Revoke the OAuth grant in GitHub Settings to remove it fully. SSH remotes are not authenticated by this broker.
 
 ## Known SIWC preview constraints
 
@@ -145,7 +149,7 @@ docker compose restart deltacodex
 docker compose down
 ```
 
-Back up `codex-data` and `workspace` for conversation/session continuity. Never include provider tokens in backups. After every container restart, reconnect ChatGPT and GitHub. The app attempts to revoke the ChatGPT refresh session during a clean shutdown, but cannot do so after a crash or power loss. GitHub authorization is not remotely revoked by the in-app disconnect action or shutdown; remove DeltaCodex access in GitHub Settings → Applications when you want to revoke that grant.
+Back up `codex-data`, `app-data`, and `workspace-data` for conversation/session continuity. Never include provider tokens in backups. After every container restart, reconnect ChatGPT and GitHub. The app attempts to revoke the ChatGPT refresh session during a clean shutdown, but cannot do so after a crash or power loss. GitHub authorization is not remotely revoked by the in-app disconnect action or shutdown; remove DeltaCodex access in GitHub Settings → Applications when you want to revoke that grant.
 
 ## Development
 
@@ -156,7 +160,11 @@ npm test
 npm start
 ```
 
-`npm start` requires a valid `APP_TOKEN`, a configured `CODEX_HOME`, and a Codex CLI available on `PATH`. For local development, set `PUBLIC_ORIGIN=http://localhost:3080` and open the UI at that exact origin.
+`npm start` requires a configured `CODEX_HOME` and a Codex CLI available on `PATH`. The server generates its workspace access key in memory; retrieve it in another terminal with `npm run admin-key`. For local development, leave `CODEX_UID` and `CODEX_GID` unset to run Codex as the current user. The production Docker image sets a dedicated UID. Set `PUBLIC_ORIGIN=http://localhost:3080` and open the UI at that exact origin.
+
+### Dependency reproducibility
+
+This 0.3.0 release candidate pins direct dependencies in `package.json` but does not yet commit `package-lock.json`. The current Docker build resolves the transitive dependency tree with `npm install`. Before a stable 0.3.0 release, generate and commit the lockfile, then switch CI and the Docker build to `npm ci` so transitive versions are reproducible.
 
 ## Validation status
 

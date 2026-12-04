@@ -40,7 +40,7 @@ function openBrowser(url) {
   let command;
   let commandArgs;
   if (process.platform === 'darwin') { command = 'open'; commandArgs = [url]; }
-  else if (process.platform === 'win32') { command = 'cmd'; commandArgs = ['/c', 'start', '', url]; }
+  else if (process.platform === 'win32') { command = 'rundll32.exe'; commandArgs = ['url.dll,FileProtocolHandler', url]; }
   else { command = 'xdg-open'; commandArgs = [url]; }
   try {
     const child = spawn(command, commandArgs, { detached: true, stdio: 'ignore', windowsHide: true });
