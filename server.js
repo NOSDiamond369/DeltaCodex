@@ -192,6 +192,7 @@ let refreshDue = false;
 let refreshPromise = null;
 let refreshPromiseSession = null;
 let codexBusy = false;
+const activeCodexTurns = new Set();
 const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID || '';
 let oidcPromise = null;
 let jwks = null;
@@ -364,11 +365,11 @@ function startCodex() {
       return;
     }
     if (message.method) {
-      if (message.method === 'turn/started') codexBusy = true;
-      if (['turn/completed', 'turn/failed', 'turn/interrupted'].includes(message.method)) {
-        codexBusy = false;
-        if (refreshDue) refreshCurrentSession();
-      }
+      const eventThread = message.params?.threadId || message.params?.turn?.threadId || message.params?.turn?.id;
+      if (message.method === 'turn/started' && eventThread) activeCodexTurns.add(eventThread);
+      if (['turn/completed', 'turn/failed', 'turn/interrupted'].includes(message.method) && eventThread) activeCodexTurns.delete(eventThread);
+      codexBusy = activeCodexTurns.size > 0;
+      if (!codexBusy && refreshDue) refreshCurrentSession();
       emit({ type: 'event', method: message.method, params: message.params || {} });
     }
   });
