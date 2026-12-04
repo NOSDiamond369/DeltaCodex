@@ -162,8 +162,8 @@ async function main() {
   }, 'Secure session transfer');
 
   console.log('\n✓ ChatGPT account connected to DeltaCodex.');
-  console.log('The tokens were transferred over HTTPS and are held in server memory only.');
-  console.log('They are not written to this computer or the remote server.');
+  console.log('The server stored the rotating credentials in its protected app-data volume.');
+  console.log('This computer did not save the OAuth credentials. The server will refresh its own session.');
   console.log('You may close this terminal.');
 }
 
