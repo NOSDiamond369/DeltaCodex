@@ -784,6 +784,7 @@ async function sendAgentMessage(agent, message, options = {}) {
     if (isNewThread) {
       const started = await rpc('thread/start', {
         cwd: workspace,
+        runtimeWorkspaceRoots: [workspace],
         permissions: AGENT_PERMISSION_PROFILE,
         serviceName: 'deltacodex',
         ...(options.model ? { model: options.model } : {})
@@ -792,7 +793,7 @@ async function sendAgentMessage(agent, message, options = {}) {
       if (!threadId) throw new Error('Codex did not return a thread ID.');
       agentRegistry.setThread(agent.id, threadId);
     } else {
-      await rpc('thread/resume', { threadId, permissions: AGENT_PERMISSION_PROFILE, excludeTurns: true });
+      await rpc('thread/resume', { threadId, cwd: workspace, runtimeWorkspaceRoots: [workspace], permissions: AGENT_PERMISSION_PROFILE, excludeTurns: true });
     }
 
     const role = AGENT_ROLES[agent.role];
