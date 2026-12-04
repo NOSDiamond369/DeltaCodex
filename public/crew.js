@@ -327,6 +327,15 @@
   window.addEventListener('deltacodex:codex-event', handleCodexEvent);
   window.addEventListener('deltacodex:authenticated', () => { loadAgents(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAgents(); });
+  document.addEventListener('keydown', event => {
+    const target = event.target;
+    const editing = target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+    if (!editing && event.key.toLowerCase() === 'n' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      $('#agentModal').classList.remove('hidden');
+      $('#agentName').focus();
+    }
+  });
   state.refreshTimer = setInterval(() => { if (!document.hidden && D()?.auth) loadAgents(); }, 5000);
   setView('crew');
   if (D()?.auth) loadAgents();
