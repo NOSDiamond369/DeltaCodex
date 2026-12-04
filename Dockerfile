@@ -5,6 +5,7 @@ ENV NODE_ENV=production \
     CODEX_HOME=/data/codex \
     APP_DATA=/data/app \
     CODEX_WORKSPACE=/workspace \
+    DEX_ROOT=/srv/dex \
     CODEX_UID=10001 \
     CODEX_GID=1000 \
     HOST=0.0.0.0 \
@@ -24,9 +25,9 @@ COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
 COPY --chown=node:node . .
 RUN chmod 755 /app/scripts/git-credential-helper.mjs /app/scripts/siwc-login.mjs /app/scripts/entrypoint.sh \
-    && mkdir -p /data/codex /data/app /workspace \
-    && chown -R node:node /app /data /workspace \
-    && chmod 2770 /data/codex /workspace \
+    && mkdir -p /data/codex /data/app /workspace /srv/dex \
+    && chown -R node:node /app /data /workspace /srv/dex \
+    && chmod 2770 /data/codex /workspace /srv/dex \
     && chmod 0750 /data/app
 
 USER root:node
