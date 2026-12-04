@@ -544,6 +544,7 @@ function registerActiveTurn(threadId, turnId) {
 
 async function sendAgentMessage(agent, message, options = {}) {
   if (!siwcSession || !codexReady) throw new Error('Connect your ChatGPT account before dispatching work.');
+  if (agent.backgroundConsent !== true) throw new Error('This worker has no recorded authorization for background work. Recreate it after reviewing the consent notice.');
   const workspace = agentRegistry.workspacePath(agent.id);
   const text = String(message ?? '').trim();
   if (!text || text.length > 12000) throw new Error('A task brief between 1 and 12,000 characters is required.');
