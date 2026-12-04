@@ -14,7 +14,7 @@ test('workspace paths resolve only inside the canonical workspace root', () => {
   try {
     assert.equal(resolveWorkspacePath(root, 'src/main.js'), path.join(root, 'src', 'main.js'));
     assert.equal(resolveWorkspacePath(root, ''), root);
-    for (const input of ['../outside', 'src/../../outside', '/etc/passwd', 'C:/Windows/win.ini', 'src\\\\..\\\\outside', 'bad\\0path']) {
+    for (const input of ['../outside', 'src/../../outside', '/etc/passwd', 'C:/Windows/win.ini', 'src\\..\\outside', 'bad\0path']) {
       assert.throws(() => resolveWorkspacePath(root, input), /Invalid workspace path/);
     }
   } finally {
