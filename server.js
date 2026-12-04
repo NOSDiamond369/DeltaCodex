@@ -513,7 +513,7 @@ app.post('/api/siwc/disconnect', async (_req, res) => {
 });
 function workspacePath(relative = '') {
   const value = String(relative || '').replace(/\\/g, '/');
-  if (value.includes('\\0') || value.startsWith('/') || value.split('/').some(part => part === '..')) throw new Error('Invalid workspace path.');
+  if (value.includes('\0') || value.startsWith('/') || value.split('/').some(part => part === '..')) throw new Error('Invalid workspace path.');
   const target = path.resolve(WORKSPACE, value || '.');
   if (target !== WORKSPACE && !target.startsWith(WORKSPACE + path.sep)) throw new Error('Path is outside the workspace.');
   let cursor = WORKSPACE;
