@@ -61,7 +61,8 @@ if (CODEX_UID === null) {
 chmodSync(CODEX_GIT_HOME, 0o2770);
 chmodSync(UPLOAD_DIR, 0o2770);
 chmodSync(APP_DATA, 0o750);
-const agentRegistry = createAgentRegistry({ appData: APP_DATA, workspaceRoot: WORKSPACE });
+const DEX_ROOT = path.resolve(process.env.DEX_ROOT || '/srv/dex');
+const agentRegistry = createAgentRegistry({ appData: APP_DATA, agentRoot: DEX_ROOT });
 
 // Codex's own auth store is disabled. DeltaCodex supplies a short-lived SIWC
 // access token to the App Server child process via ACCESS_TOKEN.
