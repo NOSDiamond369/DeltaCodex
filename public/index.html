@@ -3,64 +3,144 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#090d16">
-  <title>DeltaCodex</title>
+  <meta name="theme-color" content="#080c14">
+  <meta name="description" content="Private command plane for your server-resident Codex workers.">
+  <title>DeltaCodex · Command Plane</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
   <div class="app-shell">
     <aside id="sidebar" class="sidebar">
-      <div class="brand"><span class="brand-mark">∆</span><span>Delta<span class="brand-accent">Codex</span></span><button id="closeSidebar" class="icon-button mobile-only" aria-label="Close history">×</button></div>
-      <button id="newChat" class="new-chat"><span>＋</span> New chat</button>
-      <div class="side-label">HISTORY</div>
-      <nav id="history" class="history" aria-label="Conversation history"><div class="muted">Loading conversations…</div></nav>
+      <div class="brand-row">
+        <div class="brand-mark"><span>∆</span></div>
+        <div class="brand-name">Delta<span>Codex</span><small>COMMAND PLANE</small></div>
+        <button id="closeSidebar" class="icon-button mobile-only" aria-label="Close navigation">×</button>
+      </div>
+      <div class="node-card">
+        <div class="node-top"><span class="node-indicator" id="connectionDot"></span><span>SERVER LINK</span><span class="node-live" id="connectionLabel">Connecting</span></div>
+        <div class="node-host">NOStradamus <span class="node-lock">PRIVATE NODE</span></div>
+        <div class="node-foot"><span class="mono">codex.deltamagic.de</span><span id="codexStatus">Offline</span></div>
+      </div>
+      <div class="section-heading"><span>WORKFORCE</span><span id="agentCount">04</span></div>
+      <div id="agentList" class="agent-list" aria-label="Dex agent roster">
+        <div class="agent-loading"><span class="pulse"></span> Initializing workers…</div>
+      </div>
+      <div class="section-heading history-heading"><span>THREAD HISTORY</span><button id="newChat" class="quiet-icon" title="Return to selected agent">＋</button></div>
+      <nav id="history" class="history" aria-label="Conversation history"><div class="muted">Loading threads…</div></nav>
       <div class="sidebar-bottom">
-        <div class="connection-mini"><span id="connectionDot" class="connection-dot"></span><span id="connectionLabel">Connecting…</span></div>
-        <button id="connections" class="side-action">Connections <span id="connectionCount">0/2</span></button>
-        <button id="logout" class="side-action">Lock session</button>
+        <div class="usage-hint"><span class="usage-mark">◈</span><span>ChatGPT plan session<small>Owner-authorized · server resident</small></span></div>
+        <button id="connections" class="side-action"><span><i class="side-icon">⌘</i> Connections</span><span id="connectionCount">0/2</span></button>
+        <button id="logout" class="side-action"><span><i class="side-icon">⌑</i> Lock this device</span></button>
       </div>
     </aside>
+
     <main class="main">
       <header class="topbar">
-        <button id="openSidebar" class="icon-button" aria-label="Open conversation history">☰</button>
-        <div class="crumb" id="crumb">New conversation</div>
-        <div class="top-actions"><span class="server-pill"><i id="connectionDotTop"></i> <span id="codexStatus">Not connected</span></span><button id="openFiles" class="icon-button" aria-label="Workspace files">▤</button><button id="topConnections" class="icon-button" aria-label="Connections">⚙</button></div>
+        <button id="openSidebar" class="icon-button mobile-only" aria-label="Open navigation">☰</button>
+        <div class="breadcrumb"><span>DELTA SYSTEMS</span><b>/</b><strong id="crumb">Command plane</strong></div>
+        <div class="topbar-actions">
+          <div class="secure-pill"><span class="secure-dot"></span> PRIVATE SESSION</div>
+          <button id="openFiles" class="top-action" title="Private workspace"><span class="action-glyph">▤</span><span>Workspace</span></button>
+          <button id="topConnections" class="icon-button" aria-label="Connections">⚙</button>
+        </div>
       </header>
-      <section class="chat-area">
-        <div id="messages" class="messages" aria-live="polite"></div>
-        <div id="welcome" class="welcome">
-          <div class="welcome-orb">∆</div>
-          <h1>What are we building?</h1>
-          <p>A direct line to Codex on your server.</p>
-        </div>
-        <div class="composer-wrap">
-          <section id="goalCard" class="goal-card hidden" aria-live="polite">
-            <div class="goal-symbol">◎</div><div class="goal-main"><div class="goal-heading"><span class="eyebrow">ACTIVE GOAL</span><span id="goalStatus" class="goal-status">Active</span></div><div id="goalText" class="goal-text"></div><div id="goalUsage" class="goal-usage"></div></div>
-            <div class="goal-controls"><button id="goalEdit" class="small-button">Edit</button><button id="goalPause" class="small-button">Pause</button><button id="goalDelete" class="small-button danger" aria-label="Delete goal">Delete</button></div>
-          </section>
-          <div class="composer">
-            <div class="composer-tools">
-              <select id="model" aria-label="Model"><option>Loading models…</option></select>
-              <select id="effort" aria-label="Thinking effort"><option>Default</option></select>
-              <button id="setGoal" class="goal-create">◎ Set goal</button>
-              <button id="attach" class="icon-button" aria-label="Attach files">＋</button>
-              <input id="fileInput" type="file" multiple hidden>
+
+      <div class="content-grid">
+        <section class="workbench">
+          <div class="overview">
+            <div>
+              <div class="eyebrow"><span class="eyebrow-line"></span> SERVER-RESIDENT INTELLIGENCE</div>
+              <h1>The command <em>plane.</em></h1>
+              <p class="overview-copy">Steer the workers. They stay here, even when you leave.</p>
             </div>
-            <div id="attachments" class="attachments"></div>
-            <textarea id="prompt" rows="1" placeholder="Message Codex…" aria-label="Message Codex"></textarea>
-            <div class="composer-footer"><span class="hint">Enter to send · Shift + Enter for newline</span><div class="send-actions"><button id="stop" class="stop-button hidden">Stop round</button><button id="send" class="send-button" aria-label="Send message">↑</button></div></div>
+            <div class="overview-metrics">
+              <div class="metric"><strong id="fleetActive">0</strong><span>ACTIVE</span></div>
+              <div class="metric-divider"></div>
+              <div class="metric"><strong id="taskTotal">0</strong><span>MISSIONS</span></div>
+            </div>
           </div>
-          <div class="workspace-note">Working directory <code>/workspace</code> · Changes stay inside your configured workspace</div>
-        </div>
-      </section>
+
+          <div class="active-agent-bar">
+            <div class="active-agent-id"><div id="activeAgentMark" class="agent-monogram">01</div><div><span class="eyebrow">CURRENT CHANNEL</span><h2 id="activeAgentName">Conductor</h2><p id="activeAgentDescription">Mission control · Decomposes work and routes outcomes.</p></div></div>
+            <div class="active-agent-actions"><span id="agentRunStatus" class="status-chip"><i></i> STANDBY</span><button id="broadcastToggle" class="broadcast-button" aria-pressed="false"><span>◎</span> Broadcast to fleet</button></div>
+          </div>
+
+          <div class="conversation-stage">
+            <div id="messages" class="messages" aria-live="polite"></div>
+            <div id="welcome" class="welcome">
+              <div class="welcome-art"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="welcome-core">∆</div><span class="orbit-node node-one"></span><span class="orbit-node node-two"></span><span class="orbit-node node-three"></span></div>
+              <div class="eyebrow welcome-kicker">FOUR SPECIALISTS · ONE PRIVATE NODE</div>
+              <h2>What are we moving<br><em>forward?</em></h2>
+              <p>Give one worker a mission, or broadcast the same brief to the whole fleet. Every worker has its own thread and workspace.</p>
+              <div class="welcome-prompts"><button class="prompt-suggestion" data-prompt="Audit the current system architecture. Map the main components, data flows, trust boundaries, and highest-risk assumptions. Return a concise evidence-backed report.">⌁ <span>Map a system</span></button><button class="prompt-suggestion" data-prompt="Review the current project for security and reliability risks. Prioritize concrete findings and propose the smallest robust fixes.">◈ <span>Find weak points</span></button><button class="prompt-suggestion" data-prompt="Inspect the current workspace and turn the desired outcome into a sequence of independently verifiable implementation steps.">⟡ <span>Plan a build</span></button></div>
+            </div>
+          </div>
+
+          <div class="composer-dock">
+            <section id="goalCard" class="goal-card hidden" aria-live="polite">
+              <div class="goal-symbol">◎</div><div class="goal-main"><div class="goal-heading"><span class="eyebrow">ACTIVE GOAL</span><span id="goalStatus" class="goal-status">Active</span></div><div id="goalText" class="goal-text"></div><div id="goalUsage" class="goal-usage"></div></div>
+              <div class="goal-controls"><button id="goalEdit" class="small-button">Edit</button><button id="goalPause" class="small-button">Pause</button><button id="goalDelete" class="small-button danger" aria-label="Delete goal">Delete</button></div>
+            </section>
+            <div class="composer">
+              <textarea id="prompt" rows="1" placeholder="Send a mission to your worker…" aria-label="Mission to Dex workers"></textarea>
+              <div id="attachments" class="attachments"></div>
+              <div class="composer-tools">
+                <div class="tool-selects"><select id="model" aria-label="Model"><option>Loading models…</option></select><select id="effort" aria-label="Reasoning effort"><option>Default</option></select></div>
+                <div class="composer-actions"><button id="setGoal" class="composer-tool" title="Set persistent goal">◎ <span>Goal</span></button><button id="attach" class="composer-tool" title="Attach files">＋ <span>Attach</span></button><input id="fileInput" type="file" multiple hidden><span class="composer-separator"></span><span class="hint">↵ to send · shift + ↵ for line break</span><button id="stop" class="stop-button hidden">Stop</button><button id="send" class="send-button" aria-label="Send mission"><span>↑</span></button></div>
+              </div>
+            </div>
+            <div class="composer-footnote"><span><i class="foot-lock">▣</i> Your workers run on your server, not this device.</span><span id="workspaceNote">Private workspace · /srv/dex/workspace</span></div>
+          </div>
+        </section>
+
+        <aside class="inspector">
+          <div class="inspector-header"><span>MISSION INTELLIGENCE</span><span class="inspector-live"><i></i> LIVE</span></div>
+          <section class="inspector-card selected-card">
+            <div class="inspector-card-head"><span>SELECTED WORKER</span><span class="micro-badge">LOCAL</span></div>
+            <div class="selected-avatar" id="inspectorAvatar">01</div>
+            <h3 id="inspectorName">Conductor</h3><p id="inspectorDescription">Mission control</p>
+            <div class="inspector-divider"></div>
+            <div class="detail-line"><span>State</span><strong id="inspectorState">Standby</strong></div>
+            <div class="detail-line"><span>Runtime</span><strong>Codex App Server</strong></div>
+            <div class="detail-line"><span>Workspace</span><strong class="mono" id="inspectorWorkspace">/workspace/agents/conductor</strong></div>
+          </section>
+          <section class="task-section">
+            <div class="inspector-card-head"><span>RECENT MISSIONS</span><span class="task-count" id="taskCount">00</span></div>
+            <div id="taskFeed" class="task-feed"><div class="task-empty">Your next mission will appear here.</div></div>
+          </section>
+          <section class="trust-card"><div class="trust-icon">⌑</div><div><strong>Private by architecture</strong><p>Each worker writes inside its own assigned directory. Tasks pause visibly on a server restart and are never silently replayed.</p></div></section>
+          <button id="openInspector" class="inspector-close mobile-only">Close panel</button>
+        </aside>
+      </div>
     </main>
   </div>
-  <div id="login" class="overlay hidden"><section class="modal login-modal"><div class="brand"><span class="brand-mark">∆</span> Delta<span class="brand-accent">Codex</span></div><h1>Private workspace</h1><p>Enter the in-memory access key for this server.</p><input id="token" type="password" autocomplete="off" placeholder="Workspace access key"><button id="saveToken" class="primary-button">Unlock</button><div class="modal-foot">Your key stays in this browser session only.</div></section></div>
-  <div id="providerModal" class="overlay hidden"><section class="modal"><div class="modal-head"><h2>Connections</h2><button id="closeProviders" class="icon-button">×</button></div><div class="provider-row"><div><strong>OpenAI Codex</strong><div id="account" class="muted">Not connected</div></div><button id="connectCodex" class="primary-button">Continue with ChatGPT</button></div><div class="provider-row"><div><strong>GitHub</strong><div id="githubStatus" class="muted">Not connected</div></div><button id="connectGithub" class="secondary-button">Connect</button></div><div id="devicePanel" class="device-panel hidden"><div id="deviceProvider" class="eyebrow"></div><a id="deviceLink" target="_blank" rel="noreferrer">Open sign-in page</a><div id="deviceCode" class="device-code"></div><div id="deviceStatus" class="muted"></div><div id="siwcCommand" class="command"></div><button id="copyDeviceCode" class="secondary-button">Copy</button><button id="copyPairCode" class="secondary-button">Copy pairing code</button></div></section></div>
-  <div id="approvalModal" class="overlay hidden"><section class="modal"><h2 id="approvalTitle">Approval required</h2><p id="approvalReason"></p><pre id="approvalDetail" class="detail"></pre><div class="modal-actions"><button id="approvalDeny" class="secondary-button">Decline</button><button id="approvalAccept" class="primary-button">Approve</button></div></section></div>
-  <div id="questionModal" class="overlay hidden"><section class="modal"><h2>Codex needs an answer</h2><div id="questionFields"></div><div class="modal-actions"><button id="questionCancel" class="secondary-button">Skip</button><button id="questionSubmit" class="primary-button">Send answers</button></div></section></div>
-  <div id="goalModal" class="overlay hidden"><section class="modal goal-modal"><h2>Define the goal</h2><p>Codex will pursue this persistent objective in the current conversation. Updating it resets native goal usage accounting.</p><textarea id="goalDraft" maxlength="4000" rows="5" placeholder="Describe the outcome and how Codex should verify completion…"></textarea><div class="goal-modal-meta">Up to 4,000 characters</div><div class="modal-actions"><button id="goalCancel" class="secondary-button">Cancel</button><button id="goalSave" class="primary-button">Save goal</button></div></section></div>
-  <div id="filesModal" class="overlay hidden"><section class="modal files-modal"><div class="modal-head"><div><h2>Workspace files</h2><div id="fileBreadcrumb" class="muted">/workspace</div></div><button id="closeFiles" class="icon-button" aria-label="Close files">×</button></div><div class="file-toolbar"><button id="fileRefresh" class="secondary-button">Refresh</button><button id="fileNew" class="secondary-button">New file</button></div><div class="file-browser"><nav id="fileList" class="file-list"></nav><section id="fileEditorWrap" class="file-editor-wrap hidden"><div class="file-editor-head"><strong id="fileEditorTitle"></strong><div><button id="fileDownload" class="secondary-button">Download</button><button id="fileSave" class="primary-button">Save</button></div></div><textarea id="fileEditor" spellcheck="false" aria-label="File editor"></textarea><div class="muted">Text editor · 1 MiB limit · edits are written inside /workspace</div></section></div></section></div>\n  <div id="toast" class="toast" role="status"></div>
+
+  <div id="login" class="overlay hidden"><section class="modal login-modal">
+    <div class="modal-brand"><span class="brand-mark"><span>∆</span></span><strong>DeltaCodex</strong></div>
+    <div class="eyebrow">PRIVATE NODE ACCESS</div><h1>Unlock your<br><em>command plane.</em></h1>
+    <p>Enter the private access key for your server. It stays in this browser tab.</p>
+    <label class="field-label" for="token">SERVER ACCESS KEY</label><input id="token" type="password" autocomplete="off" placeholder="Paste your access key">
+    <button id="saveToken" class="primary-button">Unlock command plane <span>↗</span></button>
+    <div class="modal-foot"><span class="secure-dot"></span> TLS protected · Single-owner instance</div>
+  </section></div>
+
+  <div id="providerModal" class="overlay hidden"><section class="modal provider-modal">
+    <div class="modal-head"><div><div class="eyebrow">IDENTITY & PROVIDERS</div><h2>Connections</h2></div><button id="closeProviders" class="icon-button" aria-label="Close">×</button></div>
+    <div class="provider-feature">
+      <div class="provider-logo">◈</div><div class="provider-copy"><strong>ChatGPT plan</strong><span id="account" class="muted">Not connected</span><p>Uses your existing ChatGPT subscription allowance. No API key, no API billing.</p></div><button id="connectCodex" class="primary-button">Continue with ChatGPT</button>
+    </div>
+    <div class="auth-note" id="authModeSummary"><span class="note-icon">↗</span><span>One-time sign-in uses a local browser callback. After setup, the server stores the protected credential record and renews the session itself. Your laptop can go offline.</span></div>
+    <div class="provider-secondary"><div><strong>GitHub</strong><span id="githubStatus" class="muted">Not connected</span><p>Optional. Leave disconnected unless you need Git operations.</p></div><button id="connectGithub" class="secondary-button">Connect</button></div>
+    <div id="devicePanel" class="device-panel hidden"><div class="device-top"><div id="deviceProvider" class="eyebrow">SIGN IN WITH CHATGPT</div><span class="one-time-badge">ONE-TIME SETUP</span></div><a id="deviceLink" target="_blank" rel="noreferrer">Open official sign-in</a><div id="deviceCode" class="device-code"></div><div id="deviceStatus" class="muted"></div><div class="command-label">LOCAL SETUP COMMAND</div><div id="siwcCommand" class="command"></div><div class="device-actions"><button id="copyDeviceCode" class="secondary-button">Copy setup command</button><button id="copyPairCode" class="secondary-button hidden">Copy pairing code</button></div></div>
+  </section></div>
+
+  <div id="approvalModal" class="overlay hidden"><section class="modal"><div class="eyebrow">WORKER PERMISSION REQUEST</div><h2 id="approvalTitle">Approval required</h2><p id="approvalReason"></p><pre id="approvalDetail" class="detail"></pre><div class="modal-actions"><button id="approvalDeny" class="secondary-button">Decline</button><button id="approvalAccept" class="primary-button">Approve</button></div></section></div>
+  <div id="questionModal" class="overlay hidden"><section class="modal"><div class="eyebrow">WORKER NEEDS INPUT</div><h2>One decision needed</h2><div id="questionFields"></div><div class="modal-actions"><button id="questionCancel" class="secondary-button">Skip</button><button id="questionSubmit" class="primary-button">Send answers</button></div></section></div>
+  <div id="goalModal" class="overlay hidden"><section class="modal goal-modal"><div class="eyebrow">PERSISTENT OBJECTIVE</div><h2>Define the goal</h2><p>Codex will pursue this objective within the current worker thread. Updating it resets native goal usage accounting.</p><textarea id="goalDraft" maxlength="4000" rows="5" placeholder="Describe the outcome and how completion should be verified…"></textarea><div class="goal-modal-meta">Up to 4,000 characters</div><div class="modal-actions"><button id="goalCancel" class="secondary-button">Cancel</button><button id="goalSave" class="primary-button">Save goal</button></div></section></div>
+  <div id="filesModal" class="overlay hidden"><section class="modal files-modal"><div class="modal-head"><div><div class="eyebrow">PRIVATE FILE SYSTEM</div><h2>Worker workspace</h2><div id="fileBreadcrumb" class="muted">/workspace</div></div><button id="closeFiles" class="icon-button" aria-label="Close files">×</button></div><div class="file-toolbar"><button id="fileRefresh" class="secondary-button">Refresh</button><button id="fileNew" class="secondary-button">New file</button></div><div class="file-browser"><nav id="fileList" class="file-list"></nav><section id="fileEditorWrap" class="file-editor-wrap hidden"><div class="file-editor-head"><strong id="fileEditorTitle"></strong><div><button id="fileDownload" class="secondary-button">Download</button><button id="fileSave" class="primary-button">Save</button></div></div><textarea id="fileEditor" spellcheck="false" aria-label="File editor"></textarea><div class="muted">Text editor · 1 MiB limit · files stay in the private worker volume</div></section></div></section></div>
+  <div id="toast" class="toast" role="status"></div>
 </body>
 </html>
