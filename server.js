@@ -526,6 +526,12 @@ function agentSandbox(workspace) {
   };
 }
 
+function registerActiveTurn(threadId, turnId) {
+  if (!threadId || !turnId) return;
+  activeCodexTurns.add(`${threadId}:${turnId}`);
+  codexBusy = activeCodexTurns.size > 0;
+}
+
 async function sendAgentMessage(agent, message, options = {}) {
   if (!siwcSession || !codexReady) throw new Error('Connect your ChatGPT account before dispatching work.');
   const workspace = agentRegistry.workspacePath(agent.id);
@@ -541,29 +547,32 @@ async function sendAgentMessage(agent, message, options = {}) {
     agentRegistry.setTask(agent.id, `${agent.lastTask}\n\nOperator note: ${text}`.slice(-12000), agent.activeTurnId, 'running');
     return { ok: true, mode: 'steered', threadId: agent.threadId, turn: steered.turn || null };
   }
-
-  let threadId = agent.threadId;
-  const isNewThread = !threadId;
-  if (isNewThread) {
-    const started = await rpc('thread/start', {
-      cwd: workspace,
-      serviceName: 'deltacodex',
-      ...(options.model ? { model: options.model } : {})
-    });
-    threadId = started.thread?.id;
-    if (!threadId) throw new Error('Codex did not return a thread ID.');
-    agentRegistry.setThread(agent.id, threadId);
-  } else {
-    await rpc('thread/resume', { threadId, excludeTurns: true });
+  if (agent.status === 'starting' || (agent.status === 'running' && !agent.activeTurnId)) {
+    throw new Error('This worker is already starting a turn. Wait for its live turn ID before sending another instruction.');
   }
 
-  const role = AGENT_ROLES[agent.role];
-  const prompt = isNewThread
-    ? `You are ${agent.name}, a dedicated DeltaCodex worker.\nSpecialty: ${role.label}.\n\nRole instructions:\n${role.instruction}\n\nHard operating boundaries:\n- Your only readable and writable project workspace is ${workspace}.\n- Do not access sibling worker directories, the shared direct-chat workspace, or unrelated host locations.\n- Keep work scoped to the assigned brief.\n- Use the normal approval flow for actions that require approval.\n- The owner expressly authorized this assigned task to continue in the background while they are away. This authorization applies only to the work described below, for this owner, through this connected DeltaCodex application.\n- Do not schedule new work, expand the task, or delegate outside this application without a new owner instruction.\n\nOWNER TASK:\n${text}`
-    : `Continue your previous assignment. Inspect your current workspace and thread state first. Do not repeat completed side effects. Resume from the last verified point, work toward the original completion condition, and report concrete evidence.\n\nOWNER UPDATE:\n${text}`;
-
   agentRegistry.setTask(agent.id, text, null, 'starting');
+  let threadId = agent.threadId;
+  const isNewThread = !threadId;
   try {
+    if (isNewThread) {
+      const started = await rpc('thread/start', {
+        cwd: workspace,
+        serviceName: 'deltacodex',
+        ...(options.model ? { model: options.model } : {})
+      });
+      threadId = started.thread?.id;
+      if (!threadId) throw new Error('Codex did not return a thread ID.');
+      agentRegistry.setThread(agent.id, threadId);
+    } else {
+      await rpc('thread/resume', { threadId, excludeTurns: true });
+    }
+
+    const role = AGENT_ROLES[agent.role];
+    const prompt = isNewThread
+      ? `You are ${agent.name}, a dedicated DeltaCodex worker.\nSpecialty: ${role.label}.\n\nRole instructions:\n${role.instruction}\n\nHard operating boundaries:\n- Your only readable and writable project workspace is ${workspace}.\n- Do not access sibling worker directories, the shared direct-chat workspace, or unrelated host locations.\n- Keep work scoped to the assigned brief.\n- Use the normal approval flow for actions that require it.\n- The owner expressly authorized this assigned task to continue in the background while they are away. This authorization applies only to the work described below, for this owner, through this connected DeltaCodex application.\n- Do not schedule new work, expand the task, or delegate outside this application without a new owner instruction.\n\nOWNER TASK:\n${text}`
+      : `Continue your previous assignment. Inspect your current workspace and thread state first. Do not repeat completed side effects. Resume from the last verified point, work toward the original completion condition, and report concrete evidence.\n\nOWNER UPDATE:\n${text}`;
+
     const result = await rpc('turn/start', {
       threadId,
       input: [{ type: 'text', text: prompt }],
@@ -574,6 +583,7 @@ async function sendAgentMessage(agent, message, options = {}) {
       ...(options.effort ? { effort: options.effort } : {})
     }, 60000);
     const turnId = result.turn?.id || null;
+    registerActiveTurn(threadId, turnId);
     agentRegistry.setTask(agent.id, text, turnId, 'running');
     return { ok: true, mode: isNewThread ? 'started' : 'resumed', threadId, turnId };
   } catch (error) {
