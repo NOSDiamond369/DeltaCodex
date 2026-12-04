@@ -9,12 +9,23 @@ DeltaCodex keeps the interface conversational. Codex runs on your server, works 
 ## What it does
 
 - Dark-first, cyan-and-purple chat UI with a collapsible, mobile-first conversation sidebar.
-- New chats, thread history/resume, streaming output, file and image attachments.
-- Dynamic model, reasoning-effort, and collaboration-mode selectors from Codex App Server.
+- New chats, conversation history/resume, and streamed responses.
+- Dynamic model and reasoning-effort selectors.
+- Native Codex Goals: create/edit, play/resume, pause, and clear. Goal state is persisted by Codex per conversation; stopping a current turn remains a separate action.
+- Workspace file browser for directory navigation, text editing, new files, and downloads, plus file/image attachments.
 - Approvals and clarification prompts surfaced in the chat interface.
 - Sign in with ChatGPT (SIWC) for eligible ChatGPT plan usage through the documented Codex Responses provider.
 - Separate GitHub Device Flow connection for HTTPS Git operations.
 - Per-instance self-hosting. No shared account, token pool, multi-user hosting, or hosted SaaS layer.
+
+
+### Native Codex Goals
+
+DeltaCodex enables the Codex `features.goals` flag and exposes the native App Server `thread/goal/set`, `thread/goal/get`, and `thread/goal/clear` methods. Goal state remains owned by Codex and is scoped to each conversation. The interface can create or edit an objective, pause/resume it, and clear it. A separate **Stop round** action interrupts the current turn without deleting the goal. Codex's own continuation logic decides whether another turn should run after a round completes.
+
+### Workspace files
+
+The file browser lists directories and regular files under `CODEX_WORKSPACE`, opens text files up to 1 MiB for editing, creates new text files in the current directory, and downloads files including binary files. Upload attachments remain in the hidden workspace attachment directory. The browser rejects path traversal and symbolic links. This browser-side path validation is defense in depth, not a replacement for the Codex execution sandbox.
 
 ## Authentication architecture
 
@@ -124,6 +135,8 @@ For future sign-ins, the same server host ID and issued client ID are reused. Th
 Version 0.3.0 refuses to start if a legacy `CODEX_HOME/auth.json` exists. Stop the previous service, make a backup of conversation/session data, remove the legacy auth file, then start 0.3.0. Do not copy an old Codex auth cache into the new release. If the previous release stored provider tokens in a Docker volume, inspect and clean that legacy volume before reusing it. SSD snapshots and backups may retain previously written data; simple file deletion is not a forensic erasure guarantee.
 
 ## Sandbox preflight
+
+Agent turns request `workspaceWrite` with `/workspace` as the only writable and explicitly readable root, `includePlatformDefaults: false`, and temporary-directory exclusions. This is the intended least-privilege policy. It is **not yet a certified confinement guarantee** for the pinned SIWC/App Server combination: run adversarial read/write probes against the actual deployed runtime before putting sensitive host data on the same machine. The browser file API separately rejects traversal and symlinks, but it is not the agent sandbox.
 
 Before allowing Codex to modify a real repository, verify the container can create an unprivileged user namespace:
 
