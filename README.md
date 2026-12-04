@@ -136,7 +136,7 @@ For a future service restart, the server refreshes the saved session automatical
 ## Credential and host hardening
 
 - Use HTTPS only. The application rejects non-HTTPS public origins except localhost.
-- The workspace access key is generated per process in RAM and retrieved through a local Unix socket. Do not add a static access key to `.env` or container environment variables.
+- The owner access key is created once in `app-data/owner-access-key` with mode `0600` and retrieved only through a local mode-`0600` Unix socket. It is not stored in `.env` or container environment variables. The browser receives a 30-day `HttpOnly`, `Secure` (HTTPS), `SameSite=Strict` cookie after owner-key verification.
 - Bind port 3080 to loopback only and expose it through a TLS reverse proxy.
 - Keep the server single-owner. Do not expose an instance to untrusted users or share its access key.
 - The protected SIWC credential file is persistent by design. Restrict host access, use encrypted host storage where available, and encrypt backups containing `app-data`. A Docker file permission is not a substitute for physical/host-level protection.
@@ -187,7 +187,7 @@ npm test
 npm start
 ```
 
-`npm start` requires a configured `CODEX_HOME` and a Codex CLI available on `PATH`. The server generates its workspace access key in memory; retrieve it in another terminal with `npm run admin-key`. For local development, leave `CODEX_UID` and `CODEX_GID` unset to run Codex as the current user. The production Docker image sets a dedicated UID. Set `PUBLIC_ORIGIN=http://localhost:3080` and open the UI at that exact origin.
+`npm start` requires a configured `CODEX_HOME` and a Codex CLI available on `PATH`. The server creates a protected owner access key under `APP_DATA` on first start; retrieve it in another terminal with `npm run admin-key`. Rotate it with `docker compose exec deltacodex node scripts/admin.mjs rotate-access-key`. For local development, leave `CODEX_UID` and `CODEX_GID` unset to run Codex as the current user. The production Docker image sets a dedicated UID. Set `PUBLIC_ORIGIN=http://localhost:3080` and open the UI at that exact origin.
 
 ### Dependency reproducibility
 
