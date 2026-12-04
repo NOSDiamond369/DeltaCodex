@@ -81,6 +81,16 @@ function loadOrCreateAccessKey() {
   return value;
 }
 let TOKEN = loadOrCreateAccessKey();
+function rotateOwnerAccessKey() {
+  const nextToken = crypto.randomBytes(32).toString('base64url');
+  const temp = `${APP_ACCESS_KEY_PATH}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+  writeFileSync(temp, `${nextToken}\n`, { mode: 0o600, flag: 'wx' });
+  chmodSync(temp, 0o600);
+  renameSync(temp, APP_ACCESS_KEY_PATH);
+  chmodSync(APP_ACCESS_KEY_PATH, 0o600);
+  TOKEN = nextToken;
+  return TOKEN;
+}
 
 function ownerCookieFromHeader(header = '') {
   for (const part of String(header).split(';')) {
@@ -165,7 +175,8 @@ const adminServer = net.createServer(socket => {
     const newline = request.indexOf('\n');
     if (newline < 0) return;
     const command = request.slice(0, newline).trim();
-    if (command !== 'show-access-key') { socket.end('ERR unknown command\n'); return; }
+    if (command === 'rotate-access-key') rotateOwnerAccessKey();
+    else if (command !== 'show-access-key') { socket.end('ERR unknown command\n'); return; }
     socket.end(`${TOKEN}\n`);
   });
   socket.on('error', () => {});
