@@ -60,7 +60,7 @@ if (CODEX_UID === null) {
 }
 chmodSync(CODEX_GIT_HOME, 0o2770);
 chmodSync(UPLOAD_DIR, 0o2770);
-chmodSync(APP_DATA, 0o750);
+chmodSync(APP_DATA, 0o700);
 const DEX_ROOT = path.resolve(process.env.DEX_ROOT || '/srv/dex');
 const agentRegistry = createAgentRegistry({ appData: APP_DATA, agentRoot: DEX_ROOT });
 
@@ -155,7 +155,8 @@ const githubDeviceSessions = new Map();
 const siwcPairSessions = new Map();
 let githubAccessToken = null;
 let githubAccount = null;
-let siwcSession = null; // Access and refresh tokens are intentionally RAM-only.
+const SIWC_STORE_PATH = path.join(APP_DATA, 'siwc-credentials.json');
+let siwcSession = null;
 let refreshTimer = null;
 let refreshDue = false;
 let refreshPromise = null;
@@ -165,6 +166,62 @@ const activeCodexTurns = new Set();
 const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID || '';
 let oidcPromise = null;
 let jwks = null;
+
+function persistSiwcSession(session) {
+  const record = {
+    schemaVersion: 1,
+    clientId: session.clientId,
+    accessToken: session.accessToken,
+    refreshToken: session.refreshToken,
+    idToken: session.idToken,
+    accountId: session.accountId,
+    email: session.email || null,
+    expiresAt: session.expiresAt,
+    scope: Array.isArray(session.scope) ? session.scope : [],
+    savedAt: new Date().toISOString()
+  };
+  const temp = `${SIWC_STORE_PATH}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' });
+  chmodSync(temp, 0o600);
+  renameSync(temp, SIWC_STORE_PATH);
+  chmodSync(SIWC_STORE_PATH, 0o600);
+}
+
+function loadSiwcSession() {
+  if (!existsSync(SIWC_STORE_PATH)) return null;
+  const stat = lstatSync(SIWC_STORE_PATH);
+  if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('The saved ChatGPT credential path is not a regular file.');
+  if ((stat.mode & 0o777) !== 0o600) throw new Error('Saved ChatGPT credentials must have file permissions 0600. Correct the app-data volume permissions before reconnecting.');
+  const record = JSON.parse(readFileSync(SIWC_STORE_PATH, 'utf8'));
+  if (
+    record?.schemaVersion !== 1 ||
+    !/^oaiapp_[A-Za-z0-9_-]{8,}$/.test(String(record.clientId || '')) ||
+    typeof record.accessToken !== 'string' || record.accessToken.length < 100 ||
+    typeof record.refreshToken !== 'string' || record.refreshToken.length < 20 ||
+    typeof record.idToken !== 'string' || record.idToken.length < 100 ||
+    typeof record.accountId !== 'string' || !record.accountId ||
+    !Number.isFinite(record.expiresAt) ||
+    !Array.isArray(record.scope)
+  ) throw new Error('The saved ChatGPT credential file is invalid. Preserve it for inspection and reconnect only after checking the file.');
+  if (record.clientId !== metadata.clientId) throw new Error('The saved ChatGPT credentials do not match this server registration.');
+  return {
+    clientId: record.clientId,
+    accessToken: record.accessToken,
+    refreshToken: record.refreshToken,
+    idToken: record.idToken,
+    accountId: record.accountId,
+    email: typeof record.email === 'string' ? record.email : null,
+    expiresAt: record.expiresAt,
+    scope: record.scope.filter(value => typeof value === 'string')
+  };
+}
+
+function clearSiwcCredentials() {
+  if (!existsSync(SIWC_STORE_PATH)) return;
+  const stat = lstatSync(SIWC_STORE_PATH);
+  if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('Refusing to remove an unsafe ChatGPT credential path.');
+  unlinkSync(SIWC_STORE_PATH);
+}
 
 const safeEqual = safeEqualString;
 const digest = sha256Hex;
@@ -251,6 +308,7 @@ async function verifySiwcBundle(bundle, expectedClientId = null) {
     clientId,
     accessToken,
     refreshToken,
+    idToken,
     accountId: id.payload.sub,
     email: typeof id.payload.email === 'string' ? id.payload.email : null,
     expiresAt: access.payload.exp * 1000,
@@ -431,9 +489,15 @@ async function refreshCodexSession(session) {
     for (const required of ['openid', 'offline_access', 'resource.invoke', 'chatgpt.tokens.use.direct']) {
       if (!refreshedScopes.has(required)) throw new Error(`The refreshed token no longer grants the required ${required} permission.`);
     }
-    session.accessToken = data.access_token;
-    session.refreshToken = data.refresh_token;
-    session.expiresAt = access.payload.exp * 1000;
+    const refreshedSession = {
+      ...session,
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresAt: access.payload.exp * 1000,
+      scope: [...refreshedScopes]
+    };
+    persistSiwcSession(refreshedSession);
+    Object.assign(session, refreshedSession);
     scheduleRefresh();
     const current = child;
     if (current) current.kill('SIGTERM');
@@ -453,11 +517,22 @@ function handleRefreshFailure(error, expectedSession = siwcSession) {
   if (!expectedSession || siwcSession !== expectedSession) return;
   codexError = `ChatGPT session refresh failed: ${error.message}`;
   emit({ type: 'error', error: codexError });
+  if (error.retriable === true) {
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null;
+      refreshCurrentSession();
+    }, 30_000);
+    refreshTimer.unref();
+    return;
+  }
   const old = siwcSession;
   siwcSession = null;
   clearTimeout(refreshTimer);
   refreshTimer = null;
   stopCodex('ChatGPT session expired. Sign in again.');
+  try { clearSiwcCredentials(); } catch (storeError) {
+    codexError = `${codexError} Credential cleanup also failed: ${storeError.message}`;
+  }
   if (old) void revokeRefreshToken(old.refreshToken, old.clientId);
   emit({ type: 'provider-status', provider: 'codex', connected: false });
 }
@@ -494,6 +569,7 @@ app.post('/api/siwc/pair/import', async (req, res) => {
   try {
     const verified = await verifySiwcBundle(req.body, metadata.clientId);
     saveMetadata({ ...metadata, clientId: verified.clientId });
+    persistSiwcSession(verified);
     siwcSession = verified;
     scheduleRefresh();
     if (child) child.kill('SIGTERM'); else startCodex();
@@ -716,8 +792,10 @@ app.post('/api/siwc/disconnect', async (_req, res) => {
   stopCodex();
   siwcPairSessions.clear();
   const revoked = previous ? await revokeRefreshToken(previous.refreshToken, previous.clientId) : true;
+  let credentialsCleared = true;
+  try { clearSiwcCredentials(); } catch { credentialsCleared = false; }
   emit({ type: 'provider-status', provider: 'codex', connected: false });
-  res.json({ connected: false, revocationConfirmed: revoked });
+  res.json({ connected: false, revocationConfirmed: revoked, credentialsCleared });
 });
 function workspacePath(relative = '') {
   const value = String(relative ?? '').replace(/\\/g, '/');
