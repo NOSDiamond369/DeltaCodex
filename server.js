@@ -130,7 +130,30 @@ if (existsSync(legacyAuthPath)) {
 const codexConfigPath = path.join(CODEX_HOME, 'config.toml');
 // Use an app-owned, minimal configuration. Do not inherit arbitrary MCP server
 // definitions that could explicitly forward the App Server's ACCESS_TOKEN.
-writeFileSync(codexConfigPath, 'cli_auth_credentials_store = "ephemeral"\n\n[features]\ngoals = true\n', { mode: 0o640 });
+writeFileSync(codexConfigPath, [
+  'cli_auth_credentials_store = "ephemeral"',
+  'default_permissions = "dex-worker"',
+  '',
+  '[features]',
+  'goals = true',
+  '',
+  '[permissions.dex-worker]',
+  'description = "DeltaCodex worker isolation: only the active worker workspace is readable and writable."',
+  'extends = ":workspace"',
+  '',
+  '[permissions.dex-worker.filesystem]',
+  '":root" = "deny"',
+  '":minimal" = "read"',
+  '":tmpdir" = "deny"',
+  '":slash_tmp" = "deny"',
+  '',
+  '[permissions.dex-worker.filesystem.":workspace_roots"]',
+  '"." = "write"',
+  '',
+  '[permissions.dex-worker.network]',
+  'enabled = true',
+  ''
+].join("\\n"), { mode: 0o640 });
 chmodSync(codexConfigPath, 0o640);
 // GitHub credentials are made available only through a loopback credential
 // broker. The raw GitHub token is never placed in the Codex process environment.
@@ -477,6 +500,13 @@ function startCodex() {
     try {
       await rpc('initialize', { clientInfo: { name: APP_NAME, title: APP_NAME, version: VERSION }, capabilities: { experimentalApi: true } }, 30000);
       sendApp({ method: 'initialized', params: {} });
+      const permissionProfiles = await rpc('permissionProfile/list', { cwd: WORKSPACE }, 30000);
+      const workerProfile = Array.isArray(permissionProfiles?.data)
+        ? permissionProfiles.data.find(profile => profile.id === AGENT_PERMISSION_PROFILE)
+        : null;
+      if (!workerProfile || workerProfile.allowed !== true) {
+        throw new Error('The required dex-worker permission profile is missing or disallowed. Refusing to start workers without verified filesystem restrictions.');
+      }
       if (child === current && current.exitCode === null) {
         codexError = null;
         codexReady = true;
@@ -718,16 +748,7 @@ function trackAgentEvent(method, params) {
   }
 }
 
-function agentSandbox(workspace) {
-  return {
-    type: 'workspaceWrite',
-    writableRoots: [workspace],
-    readOnlyAccess: { type: 'restricted', includePlatformDefaults: false, readableRoots: [workspace] },
-    excludeSlashTmp: true,
-    excludeTmpdirEnvVar: true,
-    networkAccess: true
-  };
-}
+const AGENT_PERMISSION_PROFILE = 'dex-worker';
 
 function registerActiveTurn(threadId, turnId) {
   if (!threadId || !turnId) return;
@@ -763,6 +784,7 @@ async function sendAgentMessage(agent, message, options = {}) {
     if (isNewThread) {
       const started = await rpc('thread/start', {
         cwd: workspace,
+        permissions: AGENT_PERMISSION_PROFILE,
         serviceName: 'deltacodex',
         ...(options.model ? { model: options.model } : {})
       });
@@ -770,7 +792,7 @@ async function sendAgentMessage(agent, message, options = {}) {
       if (!threadId) throw new Error('Codex did not return a thread ID.');
       agentRegistry.setThread(agent.id, threadId);
     } else {
-      await rpc('thread/resume', { threadId, excludeTurns: true });
+      await rpc('thread/resume', { threadId, permissions: AGENT_PERMISSION_PROFILE, excludeTurns: true });
     }
 
     const role = AGENT_ROLES[agent.role];
@@ -783,7 +805,7 @@ async function sendAgentMessage(agent, message, options = {}) {
       input: [{ type: 'text', text: prompt }],
       cwd: workspace,
       approvalPolicy: 'on-request',
-      sandboxPolicy: agentSandbox(workspace),
+      permissions: AGENT_PERMISSION_PROFILE,
       ...(options.model ? { model: options.model } : {}),
       ...(options.effort ? { effort: options.effort } : {})
     }, 60000);
