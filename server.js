@@ -598,7 +598,7 @@ app.post('/api/github/disconnect', (_req, res) => { githubAccessToken = null; gi
 
 const allowedMethods = new Set([
   'model/list', 'collaborationMode/list', 'thread/list', 'thread/turns/list', 'thread/items/list',
-  'thread/start', 'thread/resume', 'turn/start', 'turn/interrupt'
+  'thread/start', 'thread/resume', 'thread/goal/set', 'thread/goal/get', 'thread/goal/clear', 'turn/start', 'turn/interrupt'
 ]);
 const server = app.listen(PORT, HOST, () => console.log(`${APP_NAME} ${VERSION} listening on http://${HOST}:${PORT}`));
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
