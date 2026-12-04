@@ -103,7 +103,7 @@ docker compose exec deltacodex node scripts/admin.mjs show-access-key
 
 Paste the returned key into the DeltaCodex login screen once on your phone. The owner key is stored in `app-data/owner-access-key` with mode `0600`, under the mode-`0700` `app-data` directory. It is retrieved only through a mode-`0600` Unix admin socket, and is never placed in `.env`, logs, or Codex worker state. The browser exchanges it for a 30-day `HttpOnly`, `Secure` (on HTTPS), `SameSite=Strict` cookie; the key itself is not stored in browser storage. Page reloads and server restarts preserve the trusted phone session. Lock console to clear the cookie. To rotate a leaked owner key, run `docker compose exec deltacodex node scripts/admin.mjs rotate-access-key` and sign in again with the newly printed key.
 
-The Codex App Server runs under a separate unprivileged UID. It can read and write the workspace and its own Codex state, but cannot access the broker's private workspace-key socket or the server-owned SIWC registration metadata. The web broker runs as root inside the container with only CHOWN, SETUID, and SETGID capabilities; all other Linux capabilities are dropped, and `no-new-privileges` remains enabled. The `app-data` volume stores the stable host ID, issued public client ID, worker registry, and a non-secret permissions marker. The separate `dex-workspaces` volume is mounted at `/srv/dex` and contains private worker projects. The entrypoint assigns Codex state and workspace files to the dedicated UID once, then records a non-secret permissions marker.
+The Codex App Server runs under a separate unprivileged UID. It can read and write the workspace and its own Codex state, but cannot access the broker's private workspace-key socket or the server-owned SIWC registration metadata. The web broker runs as root inside the container with only CHOWN, SETUID, and SETGID capabilities; all other Linux capabilities are dropped, and `no-new-privileges` remains enabled. The `app-data` volume stores the stable host ID, issued public client ID, worker registry, protected SIWC credentials, persistent owner access key, and a permissions marker. Keep encrypted backups of this volume under your control. The separate `dex-workspaces` volume is mounted at `/srv/dex` and contains private worker projects. The entrypoint assigns Codex state and workspace files to the dedicated UID once, then records a non-secret permissions marker.
 
 The container binds to `127.0.0.1:3080` on the host. Keep it behind Caddy:
 
@@ -113,7 +113,7 @@ codex.example.com {
 }
 ```
 
-Open `https://codex.example.com`, enter the workspace access key, then open **Connections**.
+Open `https://codex.example.com`, enter the owner access key once on your phone, then open **Connections**. The browser receives an HttpOnly session cookie so normal reloads do not require another key entry.
 
 ### Connect ChatGPT
 
