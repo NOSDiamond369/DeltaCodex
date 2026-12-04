@@ -143,6 +143,7 @@
     $('#statsCompleted').textContent = String(completed).padStart(2, '0');
     $('#statsHeld').textContent = String(held).padStart(2, '0');
     $('#crewCount').textContent = state.agents.length + ' workers';
+    $('#crewCountMain').textContent = state.agents.length ? state.agents.length + ' registered' : 'server-side';
     $('#crewEmpty').classList.toggle('hidden', state.agents.length > 0);
     $('#agentsGrid').classList.toggle('hidden', state.agents.length === 0);
   }
@@ -308,6 +309,7 @@
   $('#navCrew').addEventListener('click', () => setView('crew'));
   $('#navDirect').addEventListener('click', () => setView('direct'));
   $('#createAgentOpen').addEventListener('click', () => $('#agentModal').classList.remove('hidden'));
+  $('#createAgentOpenSecondary').addEventListener('click', () => $('#agentModal').classList.remove('hidden'));
   $('#crewEmptyCreate').addEventListener('click', () => $('#agentModal').classList.remove('hidden'));
   $('#agentModalClose').addEventListener('click', () => $('#agentModal').classList.add('hidden'));
   $('#agentModalCancel').addEventListener('click', () => $('#agentModal').classList.add('hidden'));
