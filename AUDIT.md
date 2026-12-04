@@ -3,6 +3,16 @@
 Date: 2026-11-29  
 Scope: source review, SIWC integration review, credential lifecycle review, static validation, package validation.
 
+## Upgrade pass — 2026-12-04
+
+- Extracted workspace path validation into `lib/workspace.js` so the boundary logic can be tested independently.
+- Canonicalizes the configured workspace root and rejects null bytes, POSIX absolute paths, Windows drive paths, parent traversal, and symlink components. Existing components are checked with `lstat` and `realpath`, including symlinks that point back inside the workspace.
+- Added focused Node test cases for path normalization, traversal, null bytes, and symlink rejection. These tests were added but **not executed**.
+- Corrected the shell-environment release invariant to match the actual TOML override string in `server.js`.
+- Changed transient native-goal retrieval failures to preserve the last known goal in the UI instead of clearing it. Explicit goal-clear events still clear the goal.
+- Extended the syntax-check script to include the new workspace module and test file.
+- No GitHub Actions workflow, CI job, or test suite was triggered or run for this upgrade.
+
 ## 0.3.0 changes
 
 - Rebranded the project as DeltaCodex and retained the dark-first, cyan/purple, responsive chat UI.
