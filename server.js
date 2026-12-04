@@ -508,6 +508,7 @@ async function refreshCodexSession(session) {
       ...session,
       accessToken: data.access_token,
       refreshToken: data.refresh_token,
+      idToken: typeof data.id_token === 'string' ? data.id_token : session.idToken,
       expiresAt: access.payload.exp * 1000,
       scope: [...refreshedScopes]
     };
@@ -534,13 +535,10 @@ function restoreSiwcSession() {
     if (!saved) return false;
     siwcSession = saved;
     emit({ type: 'provider-status', provider: 'codex', connected: true });
-    if (saved.expiresAt > Date.now()) {
-      startCodex();
-      if (saved.expiresAt <= Date.now() + 5 * 60_000) refreshCurrentSession();
-      else scheduleRefresh();
-    } else {
-      refreshCurrentSession();
-    }
+    // Always rotate the saved refresh token before starting a new App Server
+    // process. This validates the stored session and avoids booting with a
+    // stale access token after a long server shutdown.
+    refreshCurrentSession();
     return true;
   } catch (error) {
     codexError = `Could not restore protected ChatGPT credentials: ${error.message}`;
