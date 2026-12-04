@@ -2,8 +2,8 @@
 import net from 'node:net';
 
 const command = process.argv[2];
-if (command !== 'show-access-key' || process.argv.length !== 3) {
-  process.stderr.write('Usage: node scripts/admin.mjs show-access-key\n');
+if (!['show-access-key', 'rotate-access-key'].includes(command) || process.argv.length !== 3) {
+  process.stderr.write('Usage: node scripts/admin.mjs show-access-key | rotate-access-key\n');
   process.exit(2);
 }
 
@@ -15,7 +15,7 @@ const timeout = setTimeout(() => {
   process.exit(1);
 }, 3000);
 
-socket.on('connect', () => socket.write('show-access-key\n'));
+socket.on('connect', () => socket.write(`${command}\n`));
 socket.on('data', chunk => {
   received += chunk.toString('utf8');
   if (received.includes('\n')) {
@@ -32,6 +32,6 @@ socket.on('data', chunk => {
 });
 socket.on('error', error => {
   clearTimeout(timeout);
-  process.stderr.write(`Could not read the in-memory access key: ${error.message}\n`);
+  process.stderr.write(`Could not access the protected owner key: ${error.message}\n`);
   process.exitCode = 1;
 });
