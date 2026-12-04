@@ -77,6 +77,7 @@ async function main() {
   const authUrl = new URL(`${ISSUER}/api/accounts/authorize`);
   authUrl.searchParams.set('client_id', firstRegistration ? 'dynamic_agent_client' : pairing.clientId);
   if (firstRegistration) authUrl.searchParams.set('agent_name_hint', APP_NAME);
+  else if (pairing.idTokenHint) authUrl.searchParams.set('id_token_hint', pairing.idTokenHint);
   authUrl.searchParams.set('ext_agent_host_id', pairing.hostId);
   authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('redirect_uri', redirectUri);
@@ -90,7 +91,6 @@ async function main() {
   console.log('\nDeltaCodex: complete Sign in with ChatGPT in your browser.');
   console.log('The callback listener is bound to 127.0.0.1 only.');
   console.log('Opening the official OpenAI authorization page…\n');
-  console.log(authUrl.toString());
   openBrowser(authUrl.toString());
 
   const callback = await new Promise((resolve, reject) => {
@@ -162,8 +162,8 @@ async function main() {
   }, 'Secure session transfer');
 
   console.log('\n✓ ChatGPT account connected to DeltaCodex.');
-  console.log('The tokens were transferred over HTTPS and are held in server memory only.');
-  console.log('They are not written to this computer or the remote server.');
+  console.log('The server stored the validated credentials in its owner-only 0600 credential file.');
+  console.log('The server now refreshes the ChatGPT plan session itself; this computer is no longer needed.');
   console.log('You may close this terminal.');
 }
 
