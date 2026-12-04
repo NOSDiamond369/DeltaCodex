@@ -44,3 +44,29 @@ The implementation follows the documented Sign in with ChatGPT open-source regis
 - Independent security review or formal OpenAI approval of the memory-only transfer variation.
 
 These are required pre-production gates. Passing local tests does not establish live provider compatibility, legal eligibility, or production security.
+
+## Remote Goal Cockpit implementation branch
+
+Branch: `feature/remote-goal-cockpit`  
+Base: `hardening/credential-memory`
+
+### Implemented in source
+
+- Restored the missing `public/index.html` and `public/styles.css`; added a compact dark-first, cyan/purple responsive chat interface.
+- Kept the interface focused on history, new chat, model, reasoning effort, composer, attachments, native goal controls, and a workspace file view.
+- Enabled `[features]\ngoals = true` in the app-owned Codex config and exposed `thread/goal/set`, `thread/goal/get`, and `thread/goal/clear` through the authenticated WebSocket RPC allowlist.
+- Added native goal create/edit, pause/resume, clear, and current-turn interruption controls. Goal state remains Codex-owned and thread-scoped.
+- Added authenticated workspace file listing, text read/edit, new text file creation, and downloads. Browser file APIs reject traversal, absolute paths, and symlink components; the editor is limited to 1 MiB. Upload attachments remain in the workspace attachment directory.
+- Tightened each turn's requested filesystem policy to `/workspace` as its only explicit readable/writable root, `includePlatformDefaults: false`, and excluded slash tmp and the environment temp directory. Network access remains enabled.
+
+### Not verified
+
+- No GitHub Actions, CI, automated tests, or GitHub-hosted testing were run for this branch, in accordance with the project instruction.
+- No local Node syntax check, browser run, Docker build, App Server launch, SIWC sign-in, model turn, goal continuation, file operation, or Android/mobile QA has been performed in this turn.
+- The strict read boundary is **not certified** until tested against the exact pinned Codex App Server and SIWC runtime. In particular, subscription-authenticated App Server turns have had reported gaps around restricted filesystem reads; see https://github.com/openai/codex/issues/40116. The requested policy fields are configured, but policy intent is not proof of enforcement.
+- The file browser's path checks are defense in depth and are not a substitute for the execution sandbox. Concurrent filesystem mutation and host-level sandbox behavior still require adversarial testing.
+- Network egress remains enabled for development workflows. This is independent of filesystem policy and can permit exfiltration of workspace content if the agent is manipulated.
+
+### Release gate
+
+Do not deploy against sensitive host data or treat the workspace-only promise as verified until a real App Server turn demonstrates that reads and writes outside `/workspace` fail, including attempts against `/data/codex`, `/data/app`, `/app`, `/tmp`, parent paths, symlinks, and alternate mount paths. Also verify that ordinary workspace commands, package installation, goal continuation, and approvals still work.
