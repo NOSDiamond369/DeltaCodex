@@ -563,6 +563,7 @@ app.put('/api/file', (req, res) => {
     const file = workspacePath(relative);
     const parent = path.dirname(file);
     if (!existsSync(parent) || !statSync(parent).isDirectory()) return res.status(400).json({ error: 'Parent folder does not exist.' });
+    if (existsSync(file) && req.body.createOnly) return res.status(409).json({ error: 'A file with that name already exists.' });
     if (existsSync(file) && !lstatSync(file).isFile()) return res.status(400).json({ error: 'Target is not a regular file.' });
     if (Buffer.byteLength(req.body.content, 'utf8') > 1048576) return res.status(413).json({ error: 'Browser editor limit is 1 MiB.' });
     const temp = path.join(parent, '.deltacodex-' + crypto.randomBytes(8).toString('hex') + '.tmp');
