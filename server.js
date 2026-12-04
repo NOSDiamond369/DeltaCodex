@@ -10,8 +10,9 @@ import readline from 'node:readline';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createPairingCode, safeEqualString, sha256Hex } from './lib/security.js';
 import { resolveWorkspacePath } from './lib/workspace.js';
+import { createAgentRegistry, AGENT_ROLES } from './lib/agents.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const APP_NAME = 'DeltaCodex';
 const PORT = Number(process.env.PORT || 3080);
 if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65534) throw new Error('PORT must be an integer from 1024 through 65534 (the Git helper broker uses PORT + 1).');
@@ -60,6 +61,7 @@ if (CODEX_UID === null) {
 chmodSync(CODEX_GIT_HOME, 0o2770);
 chmodSync(UPLOAD_DIR, 0o2770);
 chmodSync(APP_DATA, 0o750);
+const agentRegistry = createAgentRegistry({ appData: APP_DATA, workspaceRoot: WORKSPACE });
 
 // Codex's own auth store is disabled. DeltaCodex supplies a short-lived SIWC
 // access token to the App Server child process via ACCESS_TOKEN.
@@ -158,6 +160,7 @@ let refreshDue = false;
 let refreshPromise = null;
 let refreshPromiseSession = null;
 let codexBusy = false;
+const activeCodexTurns = new Set();
 const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID || '';
 let oidcPromise = null;
 let jwks = null;
@@ -306,12 +309,21 @@ function startCodex() {
       return;
     }
     if (message.method) {
-      if (message.method === 'turn/started') codexBusy = true;
+      const params = message.params || {};
+      const eventThreadId = params.threadId || params.turn?.threadId;
+      const eventTurnId = params.turn?.id || params.turnId;
+      const turnKey = eventThreadId && eventTurnId ? `${eventThreadId}:${eventTurnId}` : null;
+      if (message.method === 'turn/started' && turnKey) activeCodexTurns.add(turnKey);
       if (['turn/completed', 'turn/failed', 'turn/interrupted'].includes(message.method)) {
-        codexBusy = false;
-        if (refreshDue) refreshCurrentSession();
+        if (turnKey) activeCodexTurns.delete(turnKey);
+        else if (eventThreadId) {
+          for (const key of activeCodexTurns) if (key.startsWith(eventThreadId + ':')) activeCodexTurns.delete(key);
+        }
       }
-      emit({ type: 'event', method: message.method, params: message.params || {} });
+      codexBusy = activeCodexTurns.size > 0;
+      trackAgentEvent(message.method, params);
+      if (refreshDue && !codexBusy && ['turn/completed', 'turn/failed', 'turn/interrupted'].includes(message.method)) refreshCurrentSession();
+      emit({ type: 'event', method: message.method, params });
     }
   });
   current.stderr.on('data', chunk => emit({ type: 'diagnostic', text: redactDiagnostic(chunk.toString()).slice(0, 1000) }));
@@ -323,6 +335,7 @@ function startCodex() {
     if (child === current) child = null;
     codexReady = false;
     codexBusy = false;
+    activeCodexTurns.clear();
     rejectPending('Codex App Server exited');
     pendingServerRequests.clear();
     emit({ type: 'status', ready: false, code, signal });
@@ -356,6 +369,7 @@ function stopCodex(reason = 'Codex disconnected') {
   restartTimer = null;
   codexReady = false;
   codexBusy = false;
+  activeCodexTurns.clear();
   rejectPending(reason);
   pendingServerRequests.clear();
   const current = child;
@@ -480,6 +494,175 @@ app.post('/api/siwc/pair/import', async (req, res) => {
 });
 
 app.use('/api', authenticate);
+
+function trackAgentEvent(method, params) {
+  const threadId = params.threadId || params.turn?.threadId || params.item?.threadId;
+  const agent = agentRegistry.findByThread(threadId);
+  if (!agent) return;
+  const turnId = params.turn?.id || params.turnId || null;
+  if (method === 'turn/started') {
+    agentRegistry.setStatus(agent.id, 'running', turnId, 'running');
+  } else if (method === 'turn/completed') {
+    const status = params.turn?.status || 'failed';
+    agentRegistry.setStatus(agent.id, status === 'completed' ? 'idle' : status === 'interrupted' ? 'paused' : 'error', null, status);
+  } else if (method === 'turn/failed') {
+    agentRegistry.setStatus(agent.id, 'error', null, 'failed');
+  } else if (method === 'turn/interrupted') {
+    agentRegistry.setStatus(agent.id, 'paused', null, 'interrupted');
+  } else if (method !== 'item/agentMessage/delta' && method !== 'item/reasoning/summaryText/delta') {
+    agentRegistry.touch(agent.id, method);
+  }
+}
+
+function agentSandbox(workspace) {
+  return {
+    type: 'workspaceWrite',
+    writableRoots: [workspace],
+    readOnlyAccess: { type: 'restricted', includePlatformDefaults: false, readableRoots: [workspace] },
+    excludeSlashTmp: true,
+    excludeTmpdirEnvVar: true,
+    networkAccess: true
+  };
+}
+
+async function sendAgentMessage(agent, message, options = {}) {
+  if (!siwcSession || !codexReady) throw new Error('Connect your ChatGPT account before dispatching work.');
+  const workspace = agentRegistry.workspacePath(agent.id);
+  const text = String(message ?? '').trim();
+  if (!text || text.length > 12000) throw new Error('A task brief between 1 and 12,000 characters is required.');
+
+  if (agent.status === 'running' && agent.activeTurnId && agent.threadId) {
+    const steered = await rpc('turn/steer', {
+      threadId: agent.threadId,
+      expectedTurnId: agent.activeTurnId,
+      input: [{ type: 'text', text: `Operator steering note for ${agent.name}:\n${text}` }]
+    }, 60000);
+    agentRegistry.setTask(agent.id, `${agent.lastTask}\n\nOperator note: ${text}`.slice(-12000), agent.activeTurnId, 'running');
+    return { ok: true, mode: 'steered', threadId: agent.threadId, turn: steered.turn || null };
+  }
+
+  let threadId = agent.threadId;
+  const isNewThread = !threadId;
+  if (isNewThread) {
+    const started = await rpc('thread/start', {
+      cwd: workspace,
+      serviceName: 'deltacodex',
+      ...(options.model ? { model: options.model } : {})
+    });
+    threadId = started.thread?.id;
+    if (!threadId) throw new Error('Codex did not return a thread ID.');
+    agentRegistry.setThread(agent.id, threadId);
+  } else {
+    await rpc('thread/resume', { threadId, excludeTurns: true });
+  }
+
+  const role = AGENT_ROLES[agent.role];
+  const prompt = isNewThread
+    ? `You are ${agent.name}, a dedicated DeltaCodex worker.\nSpecialty: ${role.label}.\n\nRole instructions:\n${role.instruction}\n\nHard operating boundaries:\n- Your only readable and writable project workspace is ${workspace}.\n- Do not access sibling worker directories, the shared direct-chat workspace, or unrelated host locations.\n- Keep work scoped to the assigned brief.\n- Use the normal approval flow for actions that require approval.\n- The owner expressly authorized this assigned task to continue in the background while they are away. This authorization applies only to the work described below, for this owner, through this connected DeltaCodex application.\n- Do not schedule new work, expand the task, or delegate outside this application without a new owner instruction.\n\nOWNER TASK:\n${text}`
+    : `Continue your previous assignment. Inspect your current workspace and thread state first. Do not repeat completed side effects. Resume from the last verified point, work toward the original completion condition, and report concrete evidence.\n\nOWNER UPDATE:\n${text}`;
+
+  agentRegistry.setTask(agent.id, text, null, 'starting');
+  try {
+    const result = await rpc('turn/start', {
+      threadId,
+      input: [{ type: 'text', text: prompt }],
+      cwd: workspace,
+      approvalPolicy: 'on-request',
+      sandboxPolicy: agentSandbox(workspace),
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.effort ? { effort: options.effort } : {})
+    }, 60000);
+    const turnId = result.turn?.id || null;
+    agentRegistry.setTask(agent.id, text, turnId, 'running');
+    return { ok: true, mode: isNewThread ? 'started' : 'resumed', threadId, turnId };
+  } catch (error) {
+    agentRegistry.setStatus(agent.id, 'error', null, 'dispatch-failed');
+    throw error;
+  }
+}
+
+app.get('/api/agents', (_req, res) => {
+  const agents = agentRegistry.list();
+  res.json({
+    agents,
+    stats: {
+      total: agents.length,
+      running: agents.filter(agent => ['starting', 'running'].includes(agent.status)).length,
+      paused: agents.filter(agent => ['paused', 'interrupted'].includes(agent.status)).length
+    }
+  });
+});
+
+app.post('/api/agents', (req, res) => {
+  try {
+    const agent = agentRegistry.create(req.body || {});
+    res.status(201).json({ agent });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post('/api/agents/broadcast', async (req, res) => {
+  const message = String(req.body?.message || '').trim();
+  const agentIds = Array.isArray(req.body?.agentIds) ? [...new Set(req.body.agentIds.map(String))] : [];
+  if (!message || message.length > 12000) return res.status(400).json({ error: 'A task brief between 1 and 12,000 characters is required.' });
+  if (!agentIds.length || agentIds.length > 12) return res.status(400).json({ error: 'Select between 1 and 12 workers.' });
+  const model = typeof req.body?.model === 'string' ? req.body.model.slice(0, 80) : '';
+  const effort = typeof req.body?.effort === 'string' ? req.body.effort.slice(0, 24) : '';
+  const results = await Promise.all(agentIds.map(async id => {
+    const agent = agentRegistry.get(id);
+    if (!agent) return { agentId: id, ok: false, error: 'Worker not found.' };
+    try {
+      const result = await sendAgentMessage(agent, message, { model, effort });
+      return { agentId: id, name: agent.name, ok: true, ...result };
+    } catch (error) {
+      return { agentId: id, name: agent.name, ok: false, error: error.message };
+    }
+  }));
+  res.json({ results });
+});
+
+app.post('/api/agents/:id/message', async (req, res) => {
+  const agent = agentRegistry.get(req.params.id);
+  if (!agent) return res.status(404).json({ error: 'Worker not found.' });
+  try {
+    const result = await sendAgentMessage(agent, req.body?.message, {
+      model: typeof req.body?.model === 'string' ? req.body.model.slice(0, 80) : '',
+      effort: typeof req.body?.effort === 'string' ? req.body.effort.slice(0, 24) : ''
+    });
+    res.json({ agent: agentRegistry.get(agent.id), ...result });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post('/api/agents/:id/stop', async (req, res) => {
+  const agent = agentRegistry.get(req.params.id);
+  if (!agent) return res.status(404).json({ error: 'Worker not found.' });
+  if (!agent.threadId || !agent.activeTurnId || !['running', 'starting'].includes(agent.status)) {
+    return res.status(409).json({ error: 'This worker has no tracked live turn to stop.' });
+  }
+  try {
+    await rpc('turn/interrupt', { threadId: agent.threadId, turnId: agent.activeTurnId });
+    agentRegistry.setStatus(agent.id, 'paused', null, 'interrupted');
+    res.json({ agent: agentRegistry.get(agent.id), stopped: true });
+  } catch (error) {
+    res.status(502).json({ error: error.message });
+  }
+});
+
+app.post('/api/agents/:id/resume', async (req, res) => {
+  const agent = agentRegistry.get(req.params.id);
+  if (!agent) return res.status(404).json({ error: 'Worker not found.' });
+  if (!agent.threadId) return res.status(409).json({ error: 'This worker has no previous thread. Dispatch its first assignment instead.' });
+  try {
+    const result = await sendAgentMessage(agent, 'Resume the previous assignment from its last verified state. Inspect the workspace first, do not repeat completed side effects, and continue until the original completion condition is met or a real blocker is found.');
+    res.json({ agent: agentRegistry.get(agent.id), ...result });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
 const upload = multer({
   dest: UPLOAD_DIR,
   limits: { fileSize: MAX_UPLOAD_BYTES, files: MAX_UPLOAD_FILES, fields: 0, parts: MAX_UPLOAD_FILES, fieldNameSize: 100, fieldArrayIndexLimit: 0 },
@@ -515,7 +698,9 @@ app.post('/api/siwc/disconnect', async (_req, res) => {
   res.json({ connected: false, revocationConfirmed: revoked });
 });
 function workspacePath(relative = '') {
-  return resolveWorkspacePath(WORKSPACE, relative);
+  const value = String(relative ?? '').replace(/\\/g, '/');
+  if (value === 'agents' || value.startsWith('agents/')) throw new Error('Dex worker workspaces are private to their assigned worker threads.');
+  return resolveWorkspacePath(WORKSPACE, value);
 }
 app.get('/api/files', (req, res) => {
   try {
@@ -649,7 +834,7 @@ app.post('/api/github/disconnect', (_req, res) => { githubAccessToken = null; gi
 
 const allowedMethods = new Set([
   'model/list', 'collaborationMode/list', 'thread/list', 'thread/turns/list', 'thread/items/list',
-  'thread/start', 'thread/resume', 'thread/goal/set', 'thread/goal/get', 'thread/goal/clear', 'turn/start', 'turn/interrupt'
+  'thread/start', 'thread/resume', 'thread/goal/set', 'thread/goal/get', 'thread/goal/clear', 'turn/start', 'turn/steer', 'turn/interrupt'
 ]);
 const server = app.listen(PORT, HOST, () => console.log(`${APP_NAME} ${VERSION} listening on http://${HOST}:${PORT}`));
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
