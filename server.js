@@ -473,15 +473,30 @@ async function refreshCodexSession(session) {
   }
   refreshDue = false;
   const task = (async () => {
-    const config = await getOidc();
-    if (siwcSession !== session) return;
-    const response = await fetch(config.token_endpoint, {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'refresh_token', client_id: session.clientId, refresh_token: session.refreshToken, resource: 'https://api.openai.com/v1' })
-    });
+    let config;
+    let response;
+    try {
+      config = await getOidc();
+      if (siwcSession !== session) return;
+      response = await fetch(config.token_endpoint, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', client_id: session.clientId, refresh_token: session.refreshToken, resource: 'https://api.openai.com/v1' }),
+        signal: AbortSignal.timeout(20_000)
+      });
+    } catch (error) {
+      error.retriable = true;
+      throw error;
+    }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.access_token || !data.refresh_token) throw new Error(data.error_description || data.error || 'OpenAI token refresh failed. Sign in again.');
+    if (!response.ok) {
+      const error = new Error(data.error_description || data.error || 'OpenAI token refresh failed.');
+      error.retriable = response.status === 408 || response.status === 429 || response.status >= 500;
+      throw error;
+    }
+    if (!data.access_token || !data.refresh_token) {
+      throw new Error(data.error_description || data.error || 'OpenAI returned an incomplete refresh response. Sign in again.');
+    }
     const access = await jwtVerify(data.access_token, jwks, { issuer: config.issuer, audience: 'https://api.openai.com/v1' });
     if (siwcSession !== session) return;
     if (access.payload.client_id !== session.clientId || access.payload.sub !== session.accountId || !access.payload.exp) throw new Error('Refreshed token identity did not match the connected account.');
@@ -513,6 +528,27 @@ async function refreshCodexSession(session) {
     }
   }
 }
+function restoreSiwcSession() {
+  try {
+    const saved = loadSiwcSession();
+    if (!saved) return false;
+    siwcSession = saved;
+    emit({ type: 'provider-status', provider: 'codex', connected: true });
+    if (saved.expiresAt > Date.now()) {
+      startCodex();
+      if (saved.expiresAt <= Date.now() + 5 * 60_000) refreshCurrentSession();
+      else scheduleRefresh();
+    } else {
+      refreshCurrentSession();
+    }
+    return true;
+  } catch (error) {
+    codexError = `Could not restore protected ChatGPT credentials: ${error.message}`;
+    console.error(codexError);
+    return false;
+  }
+}
+
 function handleRefreshFailure(error, expectedSession = siwcSession) {
   if (!expectedSession || siwcSession !== expectedSession) return;
   codexError = `ChatGPT session refresh failed: ${error.message}`;
@@ -937,6 +973,7 @@ const allowedMethods = new Set([
   'thread/start', 'thread/resume', 'thread/goal/set', 'thread/goal/get', 'thread/goal/clear', 'turn/start', 'turn/steer', 'turn/interrupt'
 ]);
 const server = app.listen(PORT, HOST, () => console.log(`${APP_NAME} ${VERSION} listening on http://${HOST}:${PORT}`));
+restoreSiwcSession();
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 server.on('upgrade', (req, socket, head) => {
   let url;
@@ -1005,20 +1042,20 @@ function shutdown() {
   clearTimeout(refreshTimer);
   refreshTimer = null;
   codexReady = false;
-  const previousSiwcSession = siwcSession;
   siwcSession = null;
   githubAccessToken = null;
   githubAccount = null;
   githubDeviceSessions.clear();
   siwcPairSessions.clear();
+  interruptRunningAgents('server-shutdown');
+  activeCodexTurns.clear();
+  codexBusy = false;
   rejectPending('Server shutting down');
   for (const ws of wss.clients) ws.close(1001, 'Server shutting down');
   if (child) child.kill('SIGTERM');
   credentialServer.close();
   adminServer.close(() => { try { unlinkSync(ADMIN_SOCKET_PATH); } catch {} });
-  const finishShutdown = () => server.close(() => process.exit(0));
-  if (previousSiwcSession) void revokeRefreshToken(previousSiwcSession.refreshToken, previousSiwcSession.clientId).finally(finishShutdown);
-  else finishShutdown();
+  server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 8000).unref();
 }
 process.on('SIGTERM', shutdown);
