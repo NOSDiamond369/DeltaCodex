@@ -231,6 +231,7 @@
     const agentIds = boxTargets().filter(input => input.checked).map(input => input.value);
     if (!message) return toast('Write the task before dispatch.');
     if (!agentIds.length) return toast('Select at least one worker.');
+    if (agentIds.length > 12) return toast('Dispatch is limited to twelve workers at a time.');
     const button = $('#dispatchSend');
     button.disabled = true;
     button.textContent = 'Dispatching…';
@@ -238,7 +239,7 @@
       const result = await D().api('/api/agents/broadcast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentIds, message })
+        body: JSON.stringify({ agentIds, message, model: $('#model').value || undefined, effort: $('#effort').value || undefined })
       });
       const accepted = (result.results || []).filter(row => row.ok).length;
       const failed = (result.results || []).length - accepted;
