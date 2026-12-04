@@ -89,6 +89,8 @@ function rotateOwnerAccessKey() {
   renameSync(temp, APP_ACCESS_KEY_PATH);
   chmodSync(APP_ACCESS_KEY_PATH, 0o600);
   TOKEN = nextToken;
+  for (const ws of authenticatedClients) ws.close(4401, 'Owner key rotated');
+  authenticatedClients.clear();
   return TOKEN;
 }
 
