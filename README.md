@@ -80,8 +80,7 @@ The initial implementation requests the `repo` scope because Codex may need to r
 
 - Linux server with Docker Engine and the Docker Compose plugin.
 - A DNS name pointed at the server, TLS, and a reverse proxy such as Caddy.
-- A GitHub OAuth App with Device Flow enabled. Configure its public client ID in `.env`.
-- Node.js 22+ on the local computer used for the SIWC sign-in helper.
+- Node.js 22+ on the local computer used for the one-time SIWC sign-in helper. GitHub Device Flow is optional and only needed for HTTPS Git operations.
 - The image currently pins Codex CLI `0.172.0` as a candidate. Live SIWC compatibility has not yet been verified; validate the pinned version before production use.
 
 ## Deploy
@@ -97,7 +96,7 @@ cp .env.example .env
 nano .env
 ```
 
-Set `PUBLIC_ORIGIN` to your exact HTTPS origin and `GITHUB_CLIENT_ID` to your public GitHub OAuth App client ID. No application access key or provider credential is stored in `.env`. `CODEX_VERSION` is pinned to candidate version `0.172.0`; update it only after validating a new release against the SIWC provider route.
+Set `PUBLIC_ORIGIN` to your exact HTTPS origin. Leave `GITHUB_CLIENT_ID` blank unless you also want the optional GitHub Device Flow connection. No application access key or provider credential is stored in `.env`. `CODEX_VERSION` is pinned to candidate version `0.172.0`; update it only after validating a new release against the SIWC provider route.
 
 ```bash
 docker compose up -d --build
@@ -108,7 +107,7 @@ docker compose exec deltacodex node scripts/admin.mjs show-access-key
 
 Paste the returned key into the DeltaCodex login screen. The key is generated in RAM at every process start, exposed only through a mode-0600 Unix socket inside the container, and never written to `.env`, browser storage, logs, or a Docker volume. The browser keeps it in JavaScript memory only. A page reload requires re-entering the key; a server restart rotates it and requires retrieving the new one.
 
-The Codex App Server runs under a separate unprivileged UID. It can read and write the workspace and its own Codex state, but cannot access the broker's private workspace-key socket or the server-owned SIWC registration metadata. The web broker runs as root inside the container with only CHOWN, SETUID, and SETGID capabilities; all other Linux capabilities are dropped, and `no-new-privileges` remains enabled. The `app-data` volume stores the stable host ID, issued public client ID, and a non-secret permissions marker. The entrypoint assigns Codex state and workspace files to the dedicated UID once, then records a non-secret permissions marker.
+The Codex App Server runs under a separate unprivileged UID. It can read and write the workspace and its own Codex state, but cannot access the broker's private workspace-key socket or the server-owned SIWC registration metadata. The web broker runs as root inside the container with only CHOWN, SETUID, and SETGID capabilities; all other Linux capabilities are dropped, and `no-new-privileges` remains enabled. The `app-data` volume stores the stable host ID, issued public client ID, worker registry, and a non-secret permissions marker. The separate `dex-workspaces` volume is mounted at `/srv/dex` and contains private worker projects. The entrypoint assigns Codex state and workspace files to the dedicated UID once, then records a non-secret permissions marker.
 
 The container binds to `127.0.0.1:3080` on the host. Keep it behind Caddy:
 
@@ -148,7 +147,7 @@ For future sign-ins, the same server host ID and issued client ID are reused. Th
 - Protect the server with a firewall and keep the OS, Docker, Node, and Codex CLI updated.
 - Do not enable shell/terminal panels in the web UI or expose the App Server WebSocket directly. DeltaCodex proxies the App Server over local stdio.
 - Treat `/workspace` as executable code. Review changes and keep backups.
-- The `codex-data` volume contains conversation state and Codex configuration. The `app-data` volume contains the opaque host ID, non-secret issued SIWC client ID, and non-secret permissions-initialization marker. The `workspace-data` volume contains repository files and attachments. None of these volumes contains provider authentication tokens.
+- The `codex-data` volume contains conversation state and Codex configuration. The `app-data` volume contains the opaque host ID, non-secret issued SIWC client ID, and non-secret permissions-initialization marker. The `workspace-data` volume contains direct-session files and attachments. The `dex-workspaces` volume contains each worker's private project directory. None of these volumes contains provider authentication tokens.
 
 ### Migration from 0.2.x
 
@@ -195,7 +194,7 @@ npm start
 
 ### Dependency reproducibility
 
-This 0.3.0 release candidate pins direct dependencies in `package.json` but does not yet commit `package-lock.json`. The current Docker build resolves the transitive dependency tree with `npm install`. Before a stable 0.3.0 release, generate and commit the lockfile, then switch CI and the Docker build to `npm ci` so transitive versions are reproducible.
+This 0.4.0 feature branch pins direct dependencies in `package.json` but does not yet commit `package-lock.json`. The current Docker build resolves the transitive dependency tree with `npm install`. Before a stable 0.3.0 release, generate and commit the lockfile, then switch CI and the Docker build to `npm ci` so transitive versions are reproducible.
 
 ## Validation status
 
