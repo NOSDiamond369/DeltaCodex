@@ -153,7 +153,7 @@ writeFileSync(codexConfigPath, [
   '[permissions.dex-worker.network]',
   'enabled = true',
   ''
-].join("\\n"), { mode: 0o640 });
+].join("\n"), { mode: 0o640 });
 chmodSync(codexConfigPath, 0o640);
 // GitHub credentials are made available only through a loopback credential
 // broker. The raw GitHub token is never placed in the Codex process environment.
