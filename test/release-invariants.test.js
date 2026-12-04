@@ -12,7 +12,7 @@ const dockerfile = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8
 const entrypoint = readFileSync(new URL('../scripts/entrypoint.sh', import.meta.url), 'utf8');
 
 test('Codex shell subprocesses do not inherit the SIWC bearer token', () => {
-  assert.match(server, /shell_environment_policy\.inherit=\\"core\\"/);
+  assert.match(server, /shell_environment_policy\.inherit="core"/);
   assert.match(server, /shell_environment_policy\.ignore_default_excludes=false/);
   assert.match(server, /allow_login_shell=false/);
 });

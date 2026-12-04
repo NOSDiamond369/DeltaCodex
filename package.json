@@ -18,7 +18,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check public/app.js && sh -n scripts/entrypoint.sh && node --check scripts/admin.mjs && node --check scripts/siwc-login.mjs && node --check scripts/git-credential-helper.mjs && node --check lib/security.js && node --check test/security.test.js && node --check test/release-invariants.test.js",
+    "check": "node --check server.js && node --check public/app.js && sh -n scripts/entrypoint.sh && node --check scripts/admin.mjs && node --check scripts/siwc-login.mjs && node --check scripts/git-credential-helper.mjs && node --check lib/security.js && node --check lib/workspace.js && node --check test/security.test.js && node --check test/release-invariants.test.js && node --check test/workspace.test.js",
     "test": "node --test",
     "admin-key": "node scripts/admin.mjs show-access-key"
   },

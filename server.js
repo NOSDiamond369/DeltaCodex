@@ -9,6 +9,7 @@ import net from 'node:net';
 import readline from 'node:readline';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createPairingCode, safeEqualString, sha256Hex } from './lib/security.js';
+import { resolveWorkspacePath } from './lib/workspace.js';
 
 const VERSION = '0.3.0';
 const APP_NAME = 'DeltaCodex';
@@ -514,20 +515,7 @@ app.post('/api/siwc/disconnect', async (_req, res) => {
   res.json({ connected: false, revocationConfirmed: revoked });
 });
 function workspacePath(relative = '') {
-  const value = String(relative || '').replace(/\\/g, '/');
-  if (value.includes('\0') || value.startsWith('/') || value.split('/').some(part => part === '..')) throw new Error('Invalid workspace path.');
-  const target = path.resolve(WORKSPACE, value || '.');
-  if (target !== WORKSPACE && !target.startsWith(WORKSPACE + path.sep)) throw new Error('Path is outside the workspace.');
-  let cursor = WORKSPACE;
-  for (const part of value.split('/').filter(Boolean)) {
-    cursor = path.join(cursor, part);
-    if (!existsSync(cursor)) break;
-    const info = lstatSync(cursor);
-    if (info.isSymbolicLink()) throw new Error('Symbolic links are not available in the file browser.');
-    const real = realpathSync(cursor);
-    if (real !== WORKSPACE && !real.startsWith(WORKSPACE + path.sep)) throw new Error('Path resolves outside the workspace.');
-  }
-  return target;
+  return resolveWorkspacePath(WORKSPACE, relative);
 }
 app.get('/api/files', (req, res) => {
   try {
