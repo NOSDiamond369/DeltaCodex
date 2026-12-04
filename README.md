@@ -39,17 +39,23 @@ The file browser lists directories and regular files under `CODEX_WORKSPACE`, op
 
 ## Authentication architecture
 
-### ChatGPT / Codex
+### ChatGPT / Codex plan
 
-DeltaCodex uses the SIWC open-source client flow and the SIWC-specific Codex App Server provider configuration. It does **not** invoke Codex App Server's built-in ChatGPT login. A local helper completes the `127.0.0.1` OAuth callback on the computer where the browser runs, verifies the returned tokens, and transfers them to the paired VM over HTTPS. The VM validates the token bundle again before accepting it.
+DeltaCodex uses the Sign in with ChatGPT (SIWC) open-source flow and the SIWC-specific Codex App Server provider. It does not use an API key or API billing. The owner completes OAuth in a local browser through the one-time helper; the helper validates the result and sends the credential bundle to the paired server over HTTPS. The helper exits after transfer. The laptop or Chromebook is not an execution node and does not need to stay online.
 
-The App Server receives the short-lived access token through its child-process `ACCESS_TOKEN` environment variable, as described in OpenAI's SIWC Codex App Server guide. DeltaCodex refreshes the token itself, serializes refreshes, keeps the rotating refresh token in process memory, restarts App Server with the renewed access token, and resumes persisted threads. Codex shell tools are explicitly configured to inherit only core environment variables, and the default `*TOKEN*`, `*KEY*`, and `*SECRET*` exclusions remain enabled. The App Server token is therefore not forwarded to model-requested shell commands. DeltaCodex overwrites the App Server configuration with a minimal app-owned config so pre-existing user MCP definitions cannot silently receive the token.
+The server stores the rotating SIWC bundle in `APP_DATA/siwc-credentials.json`. The `app-data` directory is restricted to mode `0700`; the credential file is atomically written with mode `0600`. The unprivileged Codex worker UID cannot read this directory. On every service start, DeltaCodex refreshes the saved session before starting Codex App Server. Refreshes are serialized, validated, and atomically persist the newest refresh token. A clean service/container restart therefore preserves the ChatGPT session. **Connections → Disconnect** revokes the current refresh token and deletes the server-side credential file.
 
-**Credential persistence invariant:** access tokens, refresh tokens, ID tokens, GitHub access tokens, OAuth device codes, and pairing secrets are never written to application files, databases, Docker volumes, Git configuration, or browser storage. They exist in process memory only. The issued SIWC `client_id` and opaque `ext_agent_host_id` are persisted because OpenAI requires a stable host ID and reuse of the issued client registration. Neither value is an authentication token.
+The App Server receives the short-lived access token through its child-process `ACCESS_TOKEN` environment variable. Codex shell tools inherit only core environment variables, and default `*TOKEN*`, `*KEY*`, and `*SECRET*` exclusions remain enabled. The access token is not forwarded to model-requested shell commands. DeltaCodex overwrites the App Server configuration with a minimal app-owned config so inherited MCP definitions cannot silently receive the token. Provider credentials are not exposed to the browser, workspace file API, worker registry, logs, Git configuration, or source control. The optional GitHub token remains in server process memory and is supplied to Git only through a loopback credential broker.
 
-A server restart clears provider sessions and requires sign-in again. A clean SIGTERM attempts to revoke the ChatGPT refresh session before exit; abrupt termination or power loss cannot run that cleanup. The GitHub OAuth grant is not revoked by this app and must be removed from GitHub Settings → Applications. Thread history and workspace files remain on disk. The local helper also exits after transferring the session and does not save OAuth tokens locally.
+### ChatGPT plan allowance and background use
 
-**Important standards distinction:** OpenAI's documented self-hosted-VM procedure describes completing OAuth locally and transferring a protected credential file to the VM over a secure channel. OpenAI's account-security guidance also describes protecting credentials in a local or self-hosted runtime. DeltaCodex instead implements an HTTPS, one-time-pairing, memory-only transfer to honor its stricter no-persistent-token requirement. This is a deliberate implementation variant; OpenAI has not certified or expressly confirmed this exact transfer/storage design. Review the current SIWC Terms and documentation before deployment or redistribution. If formal confirmation is required for your deployment, obtain it from OpenAI before enabling ChatGPT plan sign-in.
+Choose **Continue with ChatGPT**, not an API key. Each worker uses an independent Codex thread under the one owner's connected ChatGPT session. Requests consume the owner's eligible ChatGPT plan Codex allowance; workers do not receive separate allowances. Running several agents can consume that shared allowance faster than a single conversation. DeltaCodex does not pool accounts or expose a general-purpose API.
+
+Worker creation requires explicit owner consent for assigned work to continue while the owner is away. Each dispatched brief is an owner instruction to the selected worker or workers. Workers are for the instance owner, within this connected application, and may not be used as a shared token pool, third-party service, or general-purpose API. No self-scheduling or unapproved follow-on tasks are implemented. Review current SIWC terms and preview limitations before enabling background runs.
+
+### Host storage and recovery
+
+The persistent credential file is stored on the owner's self-hosted server in the protected `app-data` volume. This is intentionally persistent, user-controlled runtime storage, not browser or third-party hosted storage. Protect the host itself and encrypt backups containing `app-data`. Revoking the connection through the app removes the active file; disk snapshots or external backups may retain prior copies, so manage those under the same security policy.
 
 Official references:
 
@@ -59,16 +65,6 @@ Official references:
 - [Codex App Server SIWC configuration](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
 - [Accounts, sessions and token refresh](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
 - [SIWC Terms](https://openai.com/policies/sign-in-with-chatgpt-terms/)
-
-### ChatGPT plan usage
-
-Choose **Continue with ChatGPT**, not an API key. Codex App Server uses the SIWC ChatGPT-plan provider, so eligible requests consume the connected ChatGPT plan's Codex allowance and any plan credits that apply. DeltaCodex does not ask for an API key and does not configure API billing. Each worker runs as a separate thread under the one owner's connected session. Multiple active workers can consume the owner's plan allowance faster than a single chat.
-
-The local helper is a one-time setup action: it completes the browser OAuth callback, securely transfers the validated session to the server, and exits. The laptop/Chromebook does not execute tasks and does not need to remain online. The server stores the rotating SIWC credential bundle in `app-data/siwc-credentials.json`, with the `app-data` directory restricted to mode `0700` and the credential file atomically written with mode `0600`. The Codex worker UID cannot read this volume. On service start, DeltaCodex refreshes the saved session before starting App Server; refresh-token rotation is serialized and the latest token is atomically persisted. A clean service or container restart preserves the session. Use **Connections → Disconnect** to revoke the refresh token and delete the server-side credential file. Protect server backups containing `app-data` with encryption and keep them under your control.
-
-### SIWC and background-work boundary
-
-Worker creation records explicit owner consent for background work. Each dispatch is a task the owner selects for one or more workers. Workers are for the instance owner, within this connected application, and may not be used as a shared token pool, third-party service, or general-purpose API. No account pooling or unapproved task scheduling is implemented. Review the current SIWC terms and preview limitations before enabling background runs on an account.
 
 ### GitHub
 
@@ -121,14 +117,14 @@ Open `https://codex.example.com`, enter the workspace access key, then open **Co
 
 ### Connect ChatGPT
 
-1. In DeltaCodex, choose **Connections → OpenAI Codex → Connect**.
+1. In DeltaCodex, choose **Connections → OpenAI Codex → Continue with ChatGPT**.
 2. On a computer with this repository checked out, install the helper dependency with `npm install`.
-3. Copy the helper command and one-time pairing code shown in the DeltaCodex UI. Run the helper command from the repository root; it prompts for the pairing code without placing that secret in shell history or process arguments. The helper opens the official OpenAI authorization page in the local browser.
+3. Copy the helper command and one-time pairing code shown in DeltaCodex. Run the helper from the repository root; it prompts for the pairing code without placing the secret in shell history or process arguments. The helper opens the official OpenAI authorization page in the local browser.
 4. Sign in to ChatGPT, review the requested permissions, and approve the DeltaCodex registration.
-5. The helper validates the OAuth result and transfers the token bundle to the paired server over HTTPS. The pairing code expires after ten minutes and is one-use.
-6. The remote server validates the bundle, holds credentials in RAM, and starts Codex App Server.
+5. The helper validates the OAuth result and transfers the token bundle to the paired server over HTTPS. The pairing code expires after ten minutes and can be used once.
+6. The server stores the protected credential file, refreshes the session, and starts Codex App Server. The helper exits. The local computer can go offline.
 
-For future sign-ins, the same server host ID and issued client ID are reused. The account selector may appear because the ID token itself is not persisted.
+For a future service restart, the server refreshes the saved session automatically. Use **Connections → Disconnect** when you want to revoke the session and remove the local credential file. The same stable host ID and issued client ID are reused.
 
 ### Connect GitHub
 
@@ -143,15 +139,16 @@ For future sign-ins, the same server host ID and issued client ID are reused. Th
 - The workspace access key is generated per process in RAM and retrieved through a local Unix socket. Do not add a static access key to `.env` or container environment variables.
 - Bind port 3080 to loopback only and expose it through a TLS reverse proxy.
 - Keep the server single-owner. Do not expose an instance to untrusted users or share its access key.
-- Set Docker core-dump limits to zero (included in Compose). Disable host swap or use encrypted swap if the requirement is that credentials must never reach unencrypted disk through paging. The application itself never writes provider tokens to persistent files, but memory-only application handling cannot control hypervisor snapshots, host crash dumps, or unencrypted host swap.
+- The protected SIWC credential file is persistent by design. Restrict host access, use encrypted host storage where available, and encrypt backups containing `app-data`. A Docker file permission is not a substitute for physical/host-level protection.
+- Set Docker core-dump limits to zero (included in Compose). Consider encrypted swap and protect hypervisor snapshots and host crash dumps because tokens must not escape the protected runtime.
 - Protect the server with a firewall and keep the OS, Docker, Node, and Codex CLI updated.
-- Do not enable shell/terminal panels in the web UI or expose the App Server WebSocket directly. DeltaCodex proxies the App Server over local stdio.
-- Treat `/workspace` as executable code. Review changes and keep backups.
-- The `codex-data` volume contains conversation state and Codex configuration. The `app-data` volume contains the opaque host ID, non-secret issued SIWC client ID, and non-secret permissions-initialization marker. The `workspace-data` volume contains direct-session files and attachments. The `dex-workspaces` volume contains each worker's private project directory. The `codex-data`, `workspace-data`, and `dex-workspaces` volumes do not contain provider authentication tokens. The protected ChatGPT credential file is stored only in `app-data`; the optional GitHub token remains in process memory.
+- Do not expose the App Server WebSocket directly. DeltaCodex proxies the App Server over local stdio.
+- Treat `/workspace` and each `/srv/dex/agents/<uuid>` directory as executable code. Review changes and keep backups.
+- The `codex-data` volume contains conversation state and Codex configuration. The `app-data` volume contains the stable host ID, issued SIWC client ID, worker registry, protected ChatGPT credentials, and a permissions marker. The `workspace-data` volume contains direct-session files and attachments. The separate `dex-workspaces` volume contains private worker projects. Encrypt backups of `app-data`; other project volumes still require normal access controls.
 
 ### Migration from 0.2.x
 
-Version 0.3.0 refuses to start if a legacy `CODEX_HOME/auth.json` exists. Stop the previous service, make a backup of conversation/session data, remove the legacy auth file, then start 0.3.0. Do not copy an old Codex auth cache into the new release. If the previous release stored provider tokens in a Docker volume, inspect and clean that legacy volume before reusing it. SSD snapshots and backups may retain previously written data; simple file deletion is not a forensic erasure guarantee.
+Version 0.3.0 and later refuse to start if a legacy `CODEX_HOME/auth.json` exists. Stop the previous service, make a backup of conversation/session data, remove the legacy auth file, then start the release. Do not copy an old Codex auth cache into this release. If the previous release stored provider tokens in a Docker volume, inspect and clean that legacy volume before reusing it. SSD snapshots and backups may retain previously written data; simple file deletion is not a forensic erasure guarantee.
 
 ## Sandbox preflight
 
@@ -169,7 +166,7 @@ Use HTTPS remotes such as `https://github.com/OWNER/REPO.git`. Codex receives a 
 
 ## Known SIWC preview constraints
 
-OpenAI currently documents limitations for ChatGPT plan usage through SIWC. For this Codex App Server route, local shell tools and child agents are distinct from hosted Responses tools. DeltaCodex 0.3.0 does not expose an MCP configuration UI, and its startup configuration intentionally removes inherited MCP server definitions to avoid forwarding the App Server token to arbitrary MCP processes. Hosted MCP/connectors, native computer use, Code Interpreter, image generation, Files API upload, audio/video input, and several Responses API options are not supported in this preview. Text, images, and files are supported only when accepted by the selected model and through supported App Server RPC inputs. Read the latest [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) before relying on a capability.
+OpenAI currently documents limitations for ChatGPT plan usage through SIWC. For this Codex App Server route, local shell tools and child agents are distinct from hosted Responses tools. DeltaCodex 0.4.0 does not expose an MCP configuration UI, and its startup configuration intentionally removes inherited MCP server definitions to avoid forwarding the App Server token to arbitrary MCP processes. Hosted MCP/connectors, native computer use, Code Interpreter, image generation, Files API upload, audio/video input, and several Responses API options are not supported in this preview. Text, images, and files are supported only when accepted by the selected model and through supported App Server RPC inputs. Read the latest [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) before relying on a capability.
 
 ## Operations
 
