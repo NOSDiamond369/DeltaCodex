@@ -337,6 +337,7 @@ function startCodex() {
     codexReady = false;
     codexBusy = false;
     activeCodexTurns.clear();
+    interruptRunningAgents('app-server-exit');
     rejectPending('Codex App Server exited');
     pendingServerRequests.clear();
     emit({ type: 'status', ready: false, code, signal });
@@ -365,12 +366,21 @@ function startCodex() {
     }
   })();
 }
+function interruptRunningAgents(reason = 'app-server-interrupted') {
+  for (const agent of agentRegistry.list()) {
+    if (['starting', 'running'].includes(agent.status)) {
+      agentRegistry.setStatus(agent.id, 'interrupted', null, reason);
+    }
+  }
+}
+
 function stopCodex(reason = 'Codex disconnected') {
   clearTimeout(restartTimer);
   restartTimer = null;
   codexReady = false;
   codexBusy = false;
   activeCodexTurns.clear();
+  interruptRunningAgents('provider-disconnected');
   rejectPending(reason);
   pendingServerRequests.clear();
   const current = child;
