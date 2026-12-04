@@ -40,6 +40,12 @@ test('agent registry requires consent and creates isolated persistent workspaces
     assert.equal(restored.activeTurnId, null);
     assert.equal(restored.lastTask, 'Inspect the authentication boundary.');
     assert.equal(restored.backgroundConsent, true);
+
+    rmSync(workspace, { recursive: true, force: true });
+    assert.throws(
+      () => createAgentRegistry({ appData, agentRoot: dexRoot }),
+      /Private workspace for worker .* is missing/
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
