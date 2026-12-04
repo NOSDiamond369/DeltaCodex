@@ -2,7 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import { WebSocketServer, WebSocket } from 'ws';
 import { spawn } from 'node:child_process';
-import { mkdirSync, existsSync, statSync, unlinkSync, readFileSync, writeFileSync, chmodSync, renameSync } from 'node:fs';
+import { mkdirSync, existsSync, statSync, lstatSync, readdirSync, realpathSync, unlinkSync, readFileSync, writeFileSync, chmodSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import net from 'node:net';
@@ -69,7 +69,7 @@ if (existsSync(legacyAuthPath)) {
 const codexConfigPath = path.join(CODEX_HOME, 'config.toml');
 // Use an app-owned, minimal configuration. Do not inherit arbitrary MCP server
 // definitions that could explicitly forward the App Server's ACCESS_TOKEN.
-writeFileSync(codexConfigPath, 'cli_auth_credentials_store = "ephemeral"\n', { mode: 0o640 });
+writeFileSync(codexConfigPath, 'cli_auth_credentials_store = "ephemeral"\n\n[features]\ngoals = true\n', { mode: 0o640 });
 chmodSync(codexConfigPath, 0o640);
 // GitHub credentials are made available only through a loopback credential
 // broker. The raw GitHub token is never placed in the Codex process environment.
@@ -513,6 +513,67 @@ app.post('/api/siwc/disconnect', async (_req, res) => {
   emit({ type: 'provider-status', provider: 'codex', connected: false });
   res.json({ connected: false, revocationConfirmed: revoked });
 });
+function workspacePath(relative = '') {
+  const value = String(relative || '').replace(/\\/g, '/');
+  if (value.includes('\0') || value.startsWith('/') || value.split('/').some(part => part === '..')) throw new Error('Invalid workspace path.');
+  const target = path.resolve(WORKSPACE, value || '.');
+  if (target !== WORKSPACE && !target.startsWith(WORKSPACE + path.sep)) throw new Error('Path is outside the workspace.');
+  let cursor = WORKSPACE;
+  for (const part of value.split('/').filter(Boolean)) {
+    cursor = path.join(cursor, part);
+    if (!existsSync(cursor)) break;
+    const info = lstatSync(cursor);
+    if (info.isSymbolicLink()) throw new Error('Symbolic links are not available in the file browser.');
+    const real = realpathSync(cursor);
+    if (real !== WORKSPACE && !real.startsWith(WORKSPACE + path.sep)) throw new Error('Path resolves outside the workspace.');
+  }
+  return target;
+}
+app.get('/api/files', (req, res) => {
+  try {
+    const dir = workspacePath(req.query.path || '');
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) return res.status(404).json({ error: 'Folder not found.' });
+    const entries = readdirSync(dir, { withFileTypes: true }).filter(entry => !entry.isSymbolicLink() && entry.name !== '.deltacodex-uploads').map(entry => {
+      const info = lstatSync(path.join(dir, entry.name));
+      return { name: entry.name, type: info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'other', size: info.isFile() ? info.size : 0, modifiedAt: info.mtimeMs };
+    }).filter(entry => entry.type !== 'other').sort((a,b) => a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'directory' ? -1 : 1);
+    res.json({ path: String(req.query.path || ''), entries });
+  } catch (error) { res.status(400).json({ error: error.message }); }
+});
+app.get('/api/file', (req, res) => {
+  try {
+    const file = workspacePath(req.query.path || '');
+    if (!existsSync(file) || !lstatSync(file).isFile()) return res.status(404).json({ error: 'File not found.' });
+    const info = statSync(file);
+    if (info.size > 1048576) return res.status(413).json({ error: 'Files over 1 MiB must be downloaded instead of edited here.' });
+    const content = readFileSync(file);
+    if (content.includes(0)) return res.status(415).json({ error: 'Binary files cannot be edited in the browser.' });
+    res.json({ path: String(req.query.path || ''), content: content.toString('utf8'), size: info.size });
+  } catch (error) { res.status(400).json({ error: error.message }); }
+});
+app.get('/api/file/download', (req, res) => {
+  try {
+    const file = workspacePath(req.query.path || '');
+    if (!existsSync(file) || !lstatSync(file).isFile()) return res.status(404).json({ error: 'File not found.' });
+    res.download(file, path.basename(file));
+  } catch (error) { res.status(400).json({ error: error.message }); }
+});
+app.put('/api/file', (req, res) => {
+  try {
+    const relative = String(req.body?.path || '');
+    if (!relative || typeof req.body?.content !== 'string') return res.status(400).json({ error: 'A file path and text content are required.' });
+    const file = workspacePath(relative);
+    const parent = path.dirname(file);
+    if (!existsSync(parent) || !statSync(parent).isDirectory()) return res.status(400).json({ error: 'Parent folder does not exist.' });
+    if (existsSync(file) && req.body.createOnly) return res.status(409).json({ error: 'A file with that name already exists.' });
+    if (existsSync(file) && !lstatSync(file).isFile()) return res.status(400).json({ error: 'Target is not a regular file.' });
+    if (Buffer.byteLength(req.body.content, 'utf8') > 1048576) return res.status(413).json({ error: 'Browser editor limit is 1 MiB.' });
+    const temp = path.join(parent, '.deltacodex-' + crypto.randomBytes(8).toString('hex') + '.tmp');
+    writeFileSync(temp, req.body.content, { mode: existsSync(file) ? (statSync(file).mode & 0o777) : 0o640, flag: 'wx' });
+    renameSync(temp, file);
+    res.json({ saved: true, path: relative });
+  } catch (error) { res.status(400).json({ error: error.message }); }
+});
 app.post('/api/upload', upload.array('files', MAX_UPLOAD_FILES), (req, res) => {
   const files = (req.files || []).map(file => {
     chmodSync(file.path, 0o640);
@@ -600,7 +661,7 @@ app.post('/api/github/disconnect', (_req, res) => { githubAccessToken = null; gi
 
 const allowedMethods = new Set([
   'model/list', 'collaborationMode/list', 'thread/list', 'thread/turns/list', 'thread/items/list',
-  'thread/start', 'thread/resume', 'turn/start', 'turn/interrupt'
+  'thread/start', 'thread/resume', 'thread/goal/set', 'thread/goal/get', 'thread/goal/clear', 'turn/start', 'turn/interrupt'
 ]);
 const server = app.listen(PORT, HOST, () => console.log(`${APP_NAME} ${VERSION} listening on http://${HOST}:${PORT}`));
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
