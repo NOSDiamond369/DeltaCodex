@@ -2,7 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import { WebSocketServer, WebSocket } from 'ws';
 import { spawn } from 'node:child_process';
-import { mkdirSync, existsSync, statSync, lstatSync, readdirSync, realpathSync, unlinkSync, readFileSync, writeFileSync, chmodSync, renameSync } from 'node:fs';
+import { mkdirSync, existsSync, statSync, lstatSync, readdirSync, realpathSync, unlinkSync, readFileSync, writeFileSync, chmodSync, chownSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import net from 'node:net';
@@ -11,7 +11,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createPairingCode, safeEqualString, sha256Hex } from './lib/security.js';
 import { resolveWorkspacePath } from './lib/workspace.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const APP_NAME = 'DeltaCodex';
 const PORT = Number(process.env.PORT || 3080);
 if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65534) throw new Error('PORT must be an integer from 1024 through 65534 (the Git helper broker uses PORT + 1).');
@@ -34,6 +34,8 @@ const CODEX_GIT_HOME = path.join(CODEX_HOME, 'git-home');
 const GIT_CONFIG_PATH = path.join(CODEX_GIT_HOME, '.gitconfig');
 const GIT_HELPER_PORT = PORT + 1;
 const META_PATH = path.join(APP_DATA, 'deltacodex-siwc.json');
+const CREDENTIAL_PATH = path.join(APP_DATA, 'siwc-credentials.json');
+const AGENT_STATE_PATH = path.join(APP_DATA, 'agent-state.json');
 const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || '';
 let WS_ORIGIN = '';
 if (PUBLIC_ORIGIN) {
@@ -60,6 +62,23 @@ if (CODEX_UID === null) {
 chmodSync(CODEX_GIT_HOME, 0o2770);
 chmodSync(UPLOAD_DIR, 0o2770);
 chmodSync(APP_DATA, 0o750);
+
+const AGENT_BLUEPRINTS = [
+  { id: 'conductor', name: 'Conductor', title: 'Mission control', mark: '01', description: 'Decomposes missions, routes work, and keeps outcomes coherent.', prompt: 'You are Conductor, the mission-control agent. Decompose work into independently verifiable steps, identify dependencies, and report concise handoffs. Do not claim another agent has completed work unless its result is visible.' },
+  { id: 'architect', name: 'Architect', title: 'Systems design', mark: '02', description: 'Architecture, interfaces, invariants, and long-range coherence.', prompt: 'You are Architect. Focus on system boundaries, data flow, lifecycle, failure modes, invariants, and maintainable design. Produce decisions with rationale and concrete acceptance criteria.' },
+  { id: 'builder', name: 'Builder', title: 'Implementation', mark: '03', description: 'Turns approved direction into complete, scoped code.', prompt: 'You are Builder. Implement the requested work in your assigned workspace. Preserve existing behavior, make complete changes, and report exact files changed and validation performed. Never invent test results.' },
+  { id: 'sentinel', name: 'Sentinel', title: 'Security review', mark: '04', description: 'Threat modelling, hardening, boundary checks, and adversarial review.', prompt: 'You are Sentinel. Review assumptions adversarially, prioritize exploitable risks, validate trust boundaries, and recommend specific mitigations. Distinguish confirmed findings from hypotheses.' }
+];
+function freshAgentState() { return { version: 1, agents: AGENT_BLUEPRINTS.map(agent => ({ ...agent, workspace: path.join(WORKSPACE, 'agents', agent.id), threadId: null, status: 'idle', currentTaskId: null, updatedAt: new Date().toISOString() })), tasks: [] }; }
+function saveAgentState() { const temp = AGENT_STATE_PATH + '.' + crypto.randomBytes(6).toString('hex') + '.tmp'; writeFileSync(temp, JSON.stringify(agentState, null, 2) + '\n', { mode: 0o600, flag: 'wx' }); chmodSync(temp, 0o600); renameSync(temp, AGENT_STATE_PATH); chmodSync(AGENT_STATE_PATH, 0o600); }
+function loadAgentState() {
+  let state = freshAgentState();
+  if (existsSync(AGENT_STATE_PATH)) { try { const saved = JSON.parse(readFileSync(AGENT_STATE_PATH, 'utf8')); if (saved?.version === 1 && Array.isArray(saved.agents) && Array.isArray(saved.tasks)) { state = freshAgentState(); for (const agent of state.agents) { const prior = saved.agents.find(item => item.id === agent.id); if (prior) { agent.threadId = typeof prior.threadId === 'string' ? prior.threadId : null; agent.status = ['idle','working','interrupted','failed'].includes(prior.status) ? prior.status : 'idle'; agent.currentTaskId = typeof prior.currentTaskId === 'string' ? prior.currentTaskId : null; agent.updatedAt = prior.updatedAt || agent.updatedAt; } } state.tasks = saved.tasks.filter(task => task && typeof task.id === 'string' && AGENT_BLUEPRINTS.some(agent => agent.id === task.agentId)).slice(0, 100); } } catch (error) { console.error('Could not read agent state: ' + error.message); } }
+  for (const task of state.tasks) if (['queued','running'].includes(task.status)) { task.status = 'interrupted'; task.updatedAt = new Date().toISOString(); const agent = state.agents.find(item => item.id === task.agentId); if (agent) { agent.status = 'interrupted'; agent.currentTaskId = task.id; } }
+  for (const agent of state.agents) { mkdirSync(agent.workspace, { recursive: true, mode: 0o2770 }); chmodSync(agent.workspace, 0o2770); if (CODEX_UID !== null) chownSync(agent.workspace, CODEX_UID, CODEX_GID); }
+  return state;
+}
+let agentState = loadAgentState();
 
 // Codex's own auth store is disabled. DeltaCodex supplies a short-lived SIWC
 // access token to the App Server child process via ACCESS_TOKEN.
@@ -152,7 +171,7 @@ const githubDeviceSessions = new Map();
 const siwcPairSessions = new Map();
 let githubAccessToken = null;
 let githubAccount = null;
-let siwcSession = null; // Access and refresh tokens are intentionally RAM-only.
+let siwcSession = null; // Loaded from the owner's protected self-hosted credential record.
 let refreshTimer = null;
 let refreshDue = false;
 let refreshPromise = null;
@@ -247,11 +266,35 @@ async function verifySiwcBundle(bundle, expectedClientId = null) {
     clientId,
     accessToken,
     refreshToken,
+    idToken,
+    nonce,
     accountId: id.payload.sub,
     email: typeof id.payload.email === 'string' ? id.payload.email : null,
     expiresAt: access.payload.exp * 1000,
     scope: [...granted]
   };
+}
+function saveCredentialRecord(session) {
+  const record = { email: session.email || null, issuer: 'https://auth.openai.com', subject: session.accountId, client_id: session.clientId, ext_agent_host_id: metadata.hostId, id_token: session.idToken, access_token: session.accessToken, refresh_token: session.refreshToken, token_type: 'Bearer', expires_at: session.expiresAt, expires_in: Math.max(0, Math.floor((session.expiresAt - Date.now()) / 1000)), scopes: session.scope, saved_at: new Date().toISOString() };
+  const temp = CREDENTIAL_PATH + '.' + crypto.randomBytes(8).toString('hex') + '.tmp'; writeFileSync(temp, JSON.stringify(record, null, 2) + '\n', { mode: 0o600, flag: 'wx' }); chmodSync(temp, 0o600); renameSync(temp, CREDENTIAL_PATH); chmodSync(CREDENTIAL_PATH, 0o600);
+}
+function clearCredentialRecord() { try { unlinkSync(CREDENTIAL_PATH); } catch (error) { if (error.code !== 'ENOENT') throw error; } }
+function readCredentialRecord() {
+  if (!existsSync(CREDENTIAL_PATH)) return null; const info = lstatSync(CREDENTIAL_PATH);
+  if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) throw new Error('The ChatGPT credential file must be a regular file with owner-only 0600 permissions.');
+  const record = JSON.parse(readFileSync(CREDENTIAL_PATH, 'utf8'));
+  if (record.issuer !== 'https://auth.openai.com' || record.ext_agent_host_id !== metadata.hostId) throw new Error('The saved ChatGPT credential record belongs to a different host.');
+  if (!/^oaiapp_[A-Za-z0-9_-]{8,}$/.test(String(record.client_id || '')) || typeof record.access_token !== 'string' || typeof record.refresh_token !== 'string' || typeof record.id_token !== 'string' || typeof record.subject !== 'string') throw new Error('The saved ChatGPT credential record is incomplete.'); return record;
+}
+async function restoreCredentialRecord() {
+  let record; try { record = readCredentialRecord(); } catch (error) { codexError = 'Saved ChatGPT credentials need attention: ' + error.message; console.error(codexError); return; } if (!record) return;
+  try { const config = await getOidc(); let access = null; try { access = await jwtVerify(record.access_token, jwks, { issuer: config.issuer, audience: 'https://api.openai.com/v1' }); } catch (error) { if (Number(record.expires_at) > Date.now()) throw error; }
+    if (access && (access.payload.client_id !== record.client_id || access.payload.sub !== record.subject)) throw new Error('The saved access token belongs to a different ChatGPT account.');
+    const scope = Array.isArray(record.scopes) ? record.scopes : []; for (const required of ['openid','offline_access','resource.invoke','chatgpt.tokens.use.direct']) if (!scope.includes(required)) throw new Error('The saved grant is missing ' + required + '.');
+    siwcSession = { clientId: record.client_id, accessToken: record.access_token, refreshToken: record.refresh_token, idToken: record.id_token, accountId: record.subject, email: record.email || null, expiresAt: Number(record.expires_at) || 0, scope };
+    if (siwcSession.expiresAt <= Date.now() + 5 * 60_000) await refreshCodexSession(siwcSession); else { scheduleRefresh(); startCodex(); }
+    console.log('Restored the protected ChatGPT plan session for this self-hosted host.');
+  } catch (error) { siwcSession = null; codexError = 'Saved ChatGPT session needs attention: ' + error.message; console.error(codexError); }
 }
 function startCodex() {
   if (stopping || child || !siwcSession) return;
@@ -409,6 +452,7 @@ async function refreshCodexSession(session) {
     session.accessToken = data.access_token;
     session.refreshToken = data.refresh_token;
     session.expiresAt = access.payload.exp * 1000;
+    saveCredentialRecord(session);
     scheduleRefresh();
     const current = child;
     if (current) current.kill('SIGTERM');
@@ -469,6 +513,7 @@ app.post('/api/siwc/pair/import', async (req, res) => {
   try {
     const verified = await verifySiwcBundle(req.body, metadata.clientId);
     saveMetadata({ ...metadata, clientId: verified.clientId });
+    saveCredentialRecord(verified);
     siwcSession = verified;
     scheduleRefresh();
     if (child) child.kill('SIGTERM'); else startCodex();
@@ -480,6 +525,30 @@ app.post('/api/siwc/pair/import', async (req, res) => {
 });
 
 app.use('/api', authenticate);
+app.get('/api/agents', (_req, res) => res.json({ agents: agentState.agents.map(({ prompt, ...agent }) => agent), tasks: agentState.tasks.slice(0, 32) }));
+app.post('/api/agents/dispatch', async (req, res) => {
+  if (!codexReady) return res.status(503).json({ error: 'Codex is not ready. Connect ChatGPT before dispatching a mission.' });
+  const message = String(req.body?.message || '').trim(); if (!message || message.length > 12000) return res.status(400).json({ error: 'A mission between 1 and 12,000 characters is required.' });
+  const ids = [...new Set((Array.isArray(req.body?.agentIds) ? req.body.agentIds : ['conductor']).map(String))]; if (!ids.length || ids.length > AGENT_BLUEPRINTS.length) return res.status(400).json({ error: 'Select between one and four agents.' });
+  const selected = ids.map(id => agentState.agents.find(agent => agent.id === id)); if (selected.some(agent => !agent)) return res.status(400).json({ error: 'One or more selected agents do not exist.' }); if (selected.some(agent => agent.status === 'working')) return res.status(409).json({ error: 'One of the selected agents is already working on a mission.' });
+  const model = typeof req.body?.model === 'string' ? req.body.model : undefined, effort = typeof req.body?.effort === 'string' ? req.body.effort : undefined, files = Array.isArray(req.body?.files) ? req.body.files.slice(0, 12) : [];
+  const created = selected.map(agent => { const task = { id: crypto.randomUUID(), agentId: agent.id, threadId: agent.threadId, turnId: null, message, status: 'queued', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }; agent.status = 'working'; agent.currentTaskId = task.id; agent.updatedAt = task.updatedAt; agentState.tasks.unshift(task); return { agent, task }; }); agentState.tasks = agentState.tasks.slice(0, 100); saveAgentState();
+  const results = await Promise.all(created.map(async ({ agent, task }) => {
+    try { ensureAgentWorkspace(agent);
+      if (!agent.threadId) { const started = await rpc('thread/start', { cwd: agent.workspace, ...(model ? { model } : {}), serviceName: 'deltacodex' }, 60000); agent.threadId = started.thread?.id; if (!agent.threadId) throw new Error('Codex did not return a persistent thread ID for this agent.'); task.threadId = agent.threadId; }
+      const input = [{ type: 'text', text: '[DeltaCodex agent: ' + agent.name + ' | ' + agent.title + ']\n' + agent.prompt + '\n\nMission from the owner:\n' + message }];
+      for (const file of files) { const resolved = path.resolve(String(file?.path || '')); if (!resolved.startsWith(UPLOAD_DIR + path.sep) || !existsSync(resolved) || !lstatSync(resolved).isFile()) continue; const name = String(file?.name || path.basename(resolved)).slice(0,240); input[0].text += '\n\nAttached file: ' + name + '\nServer path: ' + resolved; if (String(file?.mime || '').startsWith('image/')) input.push({ type: 'localImage', path: resolved }); }
+      const params = { threadId: agent.threadId, input, cwd: agent.workspace, approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite', writableRoots: [agent.workspace], readOnlyAccess: { type: 'restricted', includePlatformDefaults: false, readableRoots: [agent.workspace, UPLOAD_DIR] }, excludeSlashTmp: true, excludeTmpdirEnvVar: true, networkAccess: true }, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+      const turn = await rpc('turn/start', params, 60000); task.turnId = turn.turn?.id || null; task.status = 'running'; task.updatedAt = new Date().toISOString(); agent.status = 'working'; saveAgentState(); return { taskId: task.id, agentId: agent.id, threadId: agent.threadId, turnId: task.turnId, status: task.status };
+    } catch (error) { task.status = 'failed'; task.result = error.message.slice(0,1000); task.updatedAt = new Date().toISOString(); agent.status = 'failed'; agent.currentTaskId = null; saveAgentState(); return { taskId: task.id, agentId: agent.id, threadId: agent.threadId, status: 'failed', error: error.message }; }
+  }));
+  res.status(202).json({ accepted: results.some(item => item.status === 'running'), results, primaryThreadId: results[0]?.threadId || null });
+});
+app.post('/api/agents/interrupt', async (req, res) => {
+  const requested = Array.isArray(req.body?.agentIds) ? req.body.agentIds.map(String) : []; const selected = agentState.agents.filter(agent => requested.length ? requested.includes(agent.id) : agent.status === 'working');
+  const results = await Promise.all(selected.map(async agent => { const task = agentState.tasks.find(item => item.id === agent.currentTaskId); if (!task?.threadId || !task?.turnId) return { agentId: agent.id, interrupted: false, reason: 'No active turn ID is available.' }; try { await rpc('turn/interrupt', { threadId: task.threadId, turnId: task.turnId }, 30000); return { agentId: agent.id, interrupted: true }; } catch (error) { return { agentId: agent.id, interrupted: false, reason: error.message }; } }));
+  res.json({ results });
+});
 const upload = multer({
   dest: UPLOAD_DIR,
   limits: { fileSize: MAX_UPLOAD_BYTES, files: MAX_UPLOAD_FILES, fields: 0, parts: MAX_UPLOAD_FILES, fieldNameSize: 100, fieldArrayIndexLimit: 0 },
@@ -500,6 +569,7 @@ app.get('/api/siwc/status', (_req, res) => res.json({
   connected: Boolean(siwcSession),
   account: siwcSession ? { email: siwcSession.email } : null,
   expiresAt: siwcSession?.expiresAt || null,
+  persistent: existsSync(CREDENTIAL_PATH),
   codexReady
 }));
 app.post('/api/siwc/disconnect', async (_req, res) => {
@@ -511,11 +581,20 @@ app.post('/api/siwc/disconnect', async (_req, res) => {
   stopCodex();
   siwcPairSessions.clear();
   const revoked = previous ? await revokeRefreshToken(previous.refreshToken, previous.clientId) : true;
+  clearCredentialRecord();
   emit({ type: 'provider-status', provider: 'codex', connected: false });
   res.json({ connected: false, revocationConfirmed: revoked });
 });
 function workspacePath(relative = '') {
   return resolveWorkspacePath(WORKSPACE, relative);
+}
+function ensureAgentWorkspace(agent) { mkdirSync(agent.workspace, { recursive: true, mode: 0o2770 }); chmodSync(agent.workspace, 0o2770); if (CODEX_UID !== null) chownSync(agent.workspace, CODEX_UID, CODEX_GID); }
+function updateAgentFromCodexEvent(method, params = {}) {
+  const threadId = params.threadId || params.turn?.threadId || params.item?.threadId; if (!threadId) return;
+  const task = agentState.tasks.find(item => item.threadId === threadId && ['queued','running'].includes(item.status)); if (!task) return; const agent = agentState.agents.find(item => item.id === task.agentId);
+  if (method === 'turn/started') { task.turnId = params.turn?.id || task.turnId; task.status = 'running'; if (agent) { agent.status = 'working'; agent.currentTaskId = task.id; } }
+  if (['turn/completed','turn/failed','turn/interrupted'].includes(method)) { const status = params.turn?.status || (method === 'turn/interrupted' ? 'interrupted' : method === 'turn/failed' ? 'failed' : 'completed'); task.status = status === 'completed' ? 'completed' : status === 'interrupted' ? 'interrupted' : 'failed'; task.result = typeof params.turn?.error?.message === 'string' ? params.turn.error.message.slice(0,1000) : null; task.completedAt = new Date().toISOString(); if (agent && agent.currentTaskId === task.id) { agent.status = task.status === 'interrupted' ? 'interrupted' : task.status === 'failed' ? 'failed' : 'idle'; agent.currentTaskId = null; } }
+  task.updatedAt = new Date().toISOString(); if (agent) agent.updatedAt = new Date().toISOString(); saveAgentState();
 }
 app.get('/api/files', (req, res) => {
   try {
@@ -711,6 +790,8 @@ app.use((error, _req, res, _next) => {
   res.status(status).json({ error: error.message || 'Request failed' });
 });
 
+void restoreCredentialRecord();
+
 function shutdown() {
   if (stopping) return;
   stopping = true;
@@ -730,8 +811,7 @@ function shutdown() {
   credentialServer.close();
   adminServer.close(() => { try { unlinkSync(ADMIN_SOCKET_PATH); } catch {} });
   const finishShutdown = () => server.close(() => process.exit(0));
-  if (previousSiwcSession) void revokeRefreshToken(previousSiwcSession.refreshToken, previousSiwcSession.clientId).finally(finishShutdown);
-  else finishShutdown();
+  finishShutdown();
   setTimeout(() => process.exit(0), 8000).unref();
 }
 process.on('SIGTERM', shutdown);
