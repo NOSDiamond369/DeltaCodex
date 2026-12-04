@@ -1,7 +1,7 @@
 {
   "name": "delta-codex",
-  "version": "0.3.0",
-  "description": "An open-source, self-hosted, mobile-first chat interface for Codex App Server.",
+  "version": "0.4.0",
+  "description": "A private, self-hosted Codex command deck with persistent server-side worker identities.",
   "license": "MIT",
   "private": false,
   "type": "module",
@@ -18,7 +18,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check public/app.js && sh -n scripts/entrypoint.sh && node --check scripts/admin.mjs && node --check scripts/siwc-login.mjs && node --check scripts/git-credential-helper.mjs && node --check lib/security.js && node --check lib/workspace.js && node --check test/security.test.js && node --check test/release-invariants.test.js && node --check test/workspace.test.js",
+    "check": "node --check server.js && node --check public/app.js && node --check public/crew.js && sh -n scripts/entrypoint.sh && node --check scripts/admin.mjs && node --check scripts/siwc-login.mjs && node --check scripts/git-credential-helper.mjs && node --check lib/security.js && node --check lib/workspace.js && node --check lib/agents.js && node --check test/security.test.js && node --check test/release-invariants.test.js && node --check test/workspace.test.js && node --check test/agents.test.js",
     "test": "node --test",
     "admin-key": "node scripts/admin.mjs show-access-key"
   },
