@@ -18,7 +18,6 @@ if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65534) throw new Error('POR
 const HOST = process.env.HOST || '127.0.0.1';
 // The workspace access key is generated per process and never persisted.
 // Retrieve it only through the local Unix socket using scripts/admin.mjs.
-const TOKEN = crypto.randomBytes(32).toString('base64url');
 const ADMIN_SOCKET_PATH = '/tmp/deltacodex-admin.sock';
 const CODEX_BIN = process.env.CODEX_BIN || 'codex';
 const CODEX_UID = process.env.CODEX_UID === undefined ? null : Number(process.env.CODEX_UID);
@@ -36,6 +35,7 @@ const GIT_HELPER_PORT = PORT + 1;
 const META_PATH = path.join(APP_DATA, 'deltacodex-siwc.json');
 const CREDENTIAL_PATH = path.join(APP_DATA, 'siwc-credentials.json');
 const AGENT_STATE_PATH = path.join(APP_DATA, 'agent-state.json');
+const ACCESS_KEY_PATH = path.join(APP_DATA, 'access-key');
 const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || '';
 let WS_ORIGIN = '';
 if (PUBLIC_ORIGIN) {
@@ -79,6 +79,21 @@ function loadAgentState() {
   return state;
 }
 let agentState = loadAgentState();
+function loadOrCreateAccessKey() {
+  if (existsSync(ACCESS_KEY_PATH)) {
+    const info = lstatSync(ACCESS_KEY_PATH);
+    if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) throw new Error('DeltaCodex access key must be a regular file with owner-only 0600 permissions.');
+    const value = readFileSync(ACCESS_KEY_PATH, 'utf8').trim();
+    if (!/^[A-Za-z0-9_-]{40,64}$/.test(value)) throw new Error('DeltaCodex access key file is malformed.');
+    return value;
+  }
+  const value = crypto.randomBytes(32).toString('base64url');
+  const temp = ACCESS_KEY_PATH + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
+  writeFileSync(temp, value + '\n', { mode: 0o600, flag: 'wx' });
+  chmodSync(temp, 0o600); renameSync(temp, ACCESS_KEY_PATH); chmodSync(ACCESS_KEY_PATH, 0o600);
+  return value;
+}
+const TOKEN = loadOrCreateAccessKey();
 
 // Codex's own auth store is disabled. DeltaCodex supplies a short-lived SIWC
 // access token to the App Server child process via ACCESS_TOKEN.
@@ -472,12 +487,10 @@ function handleRefreshFailure(error, expectedSession = siwcSession) {
   if (!expectedSession || siwcSession !== expectedSession) return;
   codexError = `ChatGPT session refresh failed: ${error.message}`;
   emit({ type: 'error', error: codexError });
-  const old = siwcSession;
   siwcSession = null;
   clearTimeout(refreshTimer);
   refreshTimer = null;
   stopCodex('ChatGPT session expired. Sign in again.');
-  if (old) void revokeRefreshToken(old.refreshToken, old.clientId);
   emit({ type: 'provider-status', provider: 'codex', connected: false });
 }
 async function revokeRefreshToken(refreshToken, clientId) {
@@ -501,7 +514,7 @@ app.post('/api/siwc/pair/info', async (req, res) => {
   const pairCode = String(req.headers['x-deltacodex-pair'] || '');
   const entry = siwcPairSessions.get(digest(pairCode));
   if (!entry || Date.now() > entry.expiresAt) return res.status(401).json({ error: 'Pairing code is invalid or expired.' });
-  res.json({ hostId: metadata.hostId, clientId: metadata.clientId, appName: APP_NAME });
+  res.json({ hostId: metadata.hostId, clientId: metadata.clientId, idTokenHint: siwcSession?.idToken || null, appName: APP_NAME });
 });
 app.post('/api/siwc/pair/import', async (req, res) => {
   if (siwcSession) return res.status(409).json({ error: 'ChatGPT is already connected. Disconnect first to replace the session.' });
