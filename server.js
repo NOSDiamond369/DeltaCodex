@@ -17,9 +17,8 @@ const APP_NAME = 'DeltaCodex';
 const PORT = Number(process.env.PORT || 3080);
 if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65534) throw new Error('PORT must be an integer from 1024 through 65534 (the Git helper broker uses PORT + 1).');
 const HOST = process.env.HOST || '127.0.0.1';
-// The workspace access key is generated per process and never persisted.
-// Retrieve it only through the local Unix socket using scripts/admin.mjs.
-const TOKEN = crypto.randomBytes(32).toString('base64url');
+// The owner access key is created once in the private app-data volume.
+// It is never exposed in .env, the browser cookie, logs, or Codex worker state.
 const ADMIN_SOCKET_PATH = '/tmp/deltacodex-admin.sock';
 const CODEX_BIN = process.env.CODEX_BIN || 'codex';
 const CODEX_UID = process.env.CODEX_UID === undefined ? null : Number(process.env.CODEX_UID);
@@ -61,6 +60,52 @@ if (CODEX_UID === null) {
 chmodSync(CODEX_GIT_HOME, 0o2770);
 chmodSync(UPLOAD_DIR, 0o2770);
 chmodSync(APP_DATA, 0o700);
+
+const APP_ACCESS_KEY_PATH = path.join(APP_DATA, 'owner-access-key');
+function loadOrCreateAccessKey() {
+  if (existsSync(APP_ACCESS_KEY_PATH)) {
+    const stat = lstatSync(APP_ACCESS_KEY_PATH);
+    if (stat.isSymbolicLink() || !stat.isFile() || (stat.mode & 0o777) !== 0o600) {
+      throw new Error('The saved owner access key must be a regular file with mode 0600 inside protected app-data.');
+    }
+    const value = readFileSync(APP_ACCESS_KEY_PATH, 'utf8').trim();
+    if (!/^[A-Za-z0-9_-]{40,}$/.test(value)) throw new Error('The saved owner access key has an invalid format.');
+    return value;
+  }
+  const value = crypto.randomBytes(32).toString('base64url');
+  const temp = `${APP_ACCESS_KEY_PATH}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+  writeFileSync(temp, `${value}\n`, { mode: 0o600, flag: 'wx' });
+  chmodSync(temp, 0o600);
+  renameSync(temp, APP_ACCESS_KEY_PATH);
+  chmodSync(APP_ACCESS_KEY_PATH, 0o600);
+  return value;
+}
+let TOKEN = loadOrCreateAccessKey();
+
+function ownerCookieFromHeader(header = '') {
+  for (const part of String(header).split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name !== 'deltacodex_session') continue;
+    try { return decodeURIComponent(rest.join('=')); } catch { return ''; }
+  }
+  return '';
+}
+function cookieMatches(header) {
+  return safeEqualString(ownerCookieFromHeader(header), TOKEN);
+}
+function ownerCookieHeader(maxAge) {
+  const parts = ['deltacodex_session=' + encodeURIComponent(TOKEN), 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAge}`];
+  if (PUBLIC_ORIGIN.startsWith('https://')) parts.push('Secure');
+  return parts.join('; ');
+}
+function requireSameOrigin(req, res) {
+  if (PUBLIC_ORIGIN && req.headers.origin !== PUBLIC_ORIGIN) {
+    res.status(403).json({ error: 'This action must originate from the DeltaCodex origin.' });
+    return false;
+  }
+  return true;
+}
+
 const DEX_ROOT = path.resolve(process.env.DEX_ROOT || '/srv/dex');
 const agentRegistry = createAgentRegistry({ appData: APP_DATA, agentRoot: DEX_ROOT });
 
@@ -119,7 +164,8 @@ const adminServer = net.createServer(socket => {
     if (request.length > 64) { socket.end('ERR request too large\n'); return; }
     const newline = request.indexOf('\n');
     if (newline < 0) return;
-    if (request.slice(0, newline).trim() !== 'show-access-key') { socket.end('ERR unknown command\n'); return; }
+    const command = request.slice(0, newline).trim();
+    if (command !== 'show-access-key') { socket.end('ERR unknown command\n'); return; }
     socket.end(`${TOKEN}\n`);
   });
   socket.on('error', () => {});
@@ -228,7 +274,10 @@ const digest = sha256Hex;
 function authenticate(req, res, next) {
   const header = req.headers.authorization || '';
   const supplied = header.startsWith('Bearer ') ? header.slice(7) : req.headers['x-app-token'];
-  if (!safeEqual(supplied, TOKEN)) return res.status(401).json({ error: 'Unauthorized' });
+  const bearerValid = safeEqual(supplied, TOKEN);
+  const cookieValid = cookieMatches(req.headers.cookie);
+  if (!bearerValid && !cookieValid) return res.status(401).json({ error: 'Unauthorized' });
+  if (!bearerValid && cookieValid && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !requireSameOrigin(req, res)) return;
   next();
 }
 function sendToSocket(ws, payload) {
@@ -582,6 +631,23 @@ async function revokeRefreshToken(refreshToken, clientId) {
     return response.status === 200;
   } catch { return false; }
 }
+
+app.post('/api/auth/session', (req, res) => {
+  if (!requireSameOrigin(req, res)) return;
+  const supplied = String(req.body?.token || '');
+  if (!safeEqual(supplied, TOKEN)) return res.status(401).json({ error: 'Invalid owner access key.' });
+  res.setHeader('Set-Cookie', ownerCookieHeader(60 * 60 * 24 * 30));
+  res.json({ authenticated: true });
+});
+app.get('/api/auth/session', (req, res) => {
+  if (!cookieMatches(req.headers.cookie)) return res.status(401).json({ authenticated: false });
+  res.json({ authenticated: true });
+});
+app.delete('/api/auth/session', (req, res) => {
+  if (!requireSameOrigin(req, res)) return;
+  res.setHeader('Set-Cookie', ownerCookieHeader(0));
+  res.status(204).end();
+});
 
 app.get('/health', (_req, res) => res.status(200).json({ ok: true, codexReady, codexConnected: Boolean(siwcSession) }));
 app.use(express.static(path.join(process.cwd(), 'public'), { index: 'index.html', etag: true, maxAge: 0 }));
@@ -989,21 +1055,34 @@ server.on('upgrade', (req, socket, head) => {
   }
   wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
 });
-wss.on('connection', ws => {
-  let authenticated = false;
-  const authTimer = setTimeout(() => ws.close(4401, 'Authentication required'), 5000);
+wss.on('connection', (ws, req) => {
+  let authenticated = cookieMatches(req.headers.cookie);
+  let authTimer = null;
+  const completeAuthentication = () => {
+    if (authenticated) return;
+    authenticated = true;
+    clearTimeout(authTimer);
+    authenticatedClients.add(ws);
+    sendToSocket(ws, { type: 'authenticated' });
+    sendToSocket(ws, { type: 'status', ready: codexReady });
+    if (codexError) sendToSocket(ws, { type: 'error', error: codexError });
+    for (const [id, request] of pendingServerRequests) sendToSocket(ws, { type: 'server-request', id, method: request.method, params: request.params });
+  };
+  if (authenticated) {
+    authenticatedClients.add(ws);
+    sendToSocket(ws, { type: 'authenticated' });
+    sendToSocket(ws, { type: 'status', ready: codexReady });
+    if (codexError) sendToSocket(ws, { type: 'error', error: codexError });
+    for (const [id, request] of pendingServerRequests) sendToSocket(ws, { type: 'server-request', id, method: request.method, params: request.params });
+  } else {
+    authTimer = setTimeout(() => ws.close(4401, 'Authentication required'), 5000);
+  }
   ws.on('message', async raw => {
     let message;
     try { message = JSON.parse(raw.toString()); } catch { ws.close(1003, 'Invalid JSON'); return; }
     if (!authenticated) {
       if (message.type !== 'auth' || !safeEqual(message.token, TOKEN)) { ws.close(4401, 'Unauthorized'); return; }
-      authenticated = true;
-      clearTimeout(authTimer);
-      authenticatedClients.add(ws);
-      sendToSocket(ws, { type: 'authenticated' });
-      sendToSocket(ws, { type: 'status', ready: codexReady });
-      if (codexError) sendToSocket(ws, { type: 'error', error: codexError });
-      for (const [id, request] of pendingServerRequests) sendToSocket(ws, { type: 'server-request', id, method: request.method, params: request.params });
+      completeAuthentication();
       return;
     }
     if (message.respondToServerRequest !== undefined) {
