@@ -16,7 +16,7 @@ const APP_NAME = 'DeltaCodex';
 const PORT = Number(process.env.PORT || 3080);
 if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65534) throw new Error('PORT must be an integer from 1024 through 65534 (the Git helper broker uses PORT + 1).');
 const HOST = process.env.HOST || '127.0.0.1';
-// The workspace access key is generated per process and never persisted.
+// The owner-only workspace access key is stable across restarts.
 // Retrieve it only through the local Unix socket using scripts/admin.mjs.
 const ADMIN_SOCKET_PATH = '/tmp/deltacodex-admin.sock';
 const CODEX_BIN = process.env.CODEX_BIN || 'codex';
@@ -514,7 +514,7 @@ app.post('/api/siwc/pair/info', async (req, res) => {
   const pairCode = String(req.headers['x-deltacodex-pair'] || '');
   const entry = siwcPairSessions.get(digest(pairCode));
   if (!entry || Date.now() > entry.expiresAt) return res.status(401).json({ error: 'Pairing code is invalid or expired.' });
-  res.json({ hostId: metadata.hostId, clientId: metadata.clientId, idTokenHint: siwcSession?.idToken || null, appName: APP_NAME });
+  res.json({ hostId: metadata.hostId, clientId: metadata.clientId, idTokenHint: siwcSession?.idToken || readCredentialRecord()?.id_token || null, appName: APP_NAME });
 });
 app.post('/api/siwc/pair/import', async (req, res) => {
   if (siwcSession) return res.status(409).json({ error: 'ChatGPT is already connected. Disconnect first to replace the session.' });
