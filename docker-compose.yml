@@ -16,12 +16,14 @@ services:
       CODEX_GID: 1000
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       CODEX_WORKSPACE: /workspace
+      DEX_ROOT: /srv/dex
       HOST: 0.0.0.0
       PORT: 3080
     volumes:
       - codex-data:/data/codex
       - app-data:/data/app
       - workspace-data:/workspace
+      - dex-workspaces:/srv/dex
     ports:
       - "127.0.0.1:3080:3080"
     security_opt:
@@ -50,3 +52,4 @@ volumes:
   codex-data:
   app-data:
   workspace-data:
+  dex-workspaces:
