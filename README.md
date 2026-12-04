@@ -1,22 +1,33 @@
 # DeltaCodex
 
-**A private, self-hosted, mobile-first chat interface for Codex App Server.**
+**A private, self-hosted Codex command deck for server-resident workers.**
 
-DeltaCodex keeps the interface conversational. Codex runs on your server, works inside a directory you control, and streams its progress back to the browser. The project is open source and designed for one owner per instance.
+DeltaCodex is a phone-first command deck for a Codex runtime that lives on your server. The browser is a remote control, not an execution node. You can create specialist workers, assign work to one or several at once, steer an active turn, inspect progress, and return later. The project is designed for one owner per instance.
 
-> **Status:** 0.3.0 is an implementation release candidate. The current review is source-level and manual only. No CI, GitHub Actions, automated tests, dependency audit, Docker build, or live provider checks are being used for this development pass. SIWC authorization, live Codex inference, real GitHub operations, mobile-browser behavior, and Hetzner deployment remain unverified.
+> **Status:** 0.4.0 is the Dex command-deck feature branch. Source has been updated, but this branch has not been deployed or live-validated. This development pass does not run GitHub Actions or CI. Codex sandbox behavior, SIWC authorization, multi-thread concurrency, real provider inference, and mobile-browser behavior still require validation on the target host before production tasks are entrusted to it.
 
 ## What it does
 
-- Dark-first, cyan-and-purple chat UI with a collapsible, mobile-first conversation sidebar.
-- New chats, conversation history/resume, and streamed responses.
-- Dynamic model and reasoning-effort selectors.
-- Native Codex Goals: create/edit, play/resume, pause, and clear. Goal state is persisted by Codex per conversation; stopping a current turn remains a separate action.
-- Workspace file browser for directory navigation, text editing, new files, and downloads, plus file/image attachments.
-- Approvals and clarification prompts surfaced in the chat interface.
-- Sign in with ChatGPT (SIWC) for eligible ChatGPT plan usage through the documented Codex Responses provider.
-- Separate GitHub Device Flow connection for HTTPS Git operations.
-- Per-instance self-hosting. No shared account, token pool, multi-user hosting, or hosted SaaS layer.
+- Dark-first, cyan-and-purple command deck with a collapsible mobile sidebar, responsive worker cards, live status, and a direct Codex channel.
+- Persistent worker identities with Architect, Builder, Researcher, Auditor, and Operator roles.
+- Individual dispatch and multi-worker broadcast through independent Codex threads; send follow-up instructions to steer a live turn.
+- Per-worker workspaces in a dedicated Docker volume at `/srv/dex/agents/<worker-id>`, outside the direct-chat workspace and public document roots.
+- Stop and manually resume controls. Interrupted turns are recorded on restart and are not replayed automatically.
+- Explicit per-worker consent before assigned work may continue while the owner is away. No autonomous scheduler or unrequested follow-on work.
+- Direct conversation history/resume, streamed responses, model and reasoning-effort selectors, native Codex Goals, attachments, approvals, and clarification prompts.
+- Sign in with ChatGPT (SIWC) to use an eligible ChatGPT plan allowance. No API key is required or configured for this provider path.
+- Optional separate GitHub Device Flow for HTTPS Git operations. GitHub is not required for the worker fleet.
+- Single-owner self-hosting. No shared account, token pool, multi-user hosting, hosted SaaS layer, or general-purpose API access.
+
+### Dex workers and private execution
+
+The supervisor keeps its worker registry in `APP_DATA/agents.json` with mode `0600`. It contains worker metadata and Codex thread IDs, not provider credentials. Worker project files live in the separate `dex-workspaces` Docker volume mounted at `/srv/dex`; the server creates one directory per worker under `/srv/dex/agents/<uuid>`. This volume is not mounted at `/workspace`, is not part of the app's static directory, and is not routed through Caddy.
+
+Each worker gets a distinct Codex thread and a turn sandbox whose readable and writable root is that worker's own directory. The direct chat uses `/workspace`. The per-worker sandbox is the operative execution boundary and must be verified on the deployment host before using untrusted task content. A root administrator on the Docker host remains able to inspect the volume.
+
+The command deck can dispatch the same brief to up to twelve selected workers. A worker with an active turn receives a `turn/steer` instruction instead of a duplicate turn. Stop interrupts its tracked turn. Resume opens the persisted thread and asks the worker to inspect its state before continuing. When the service restarts, active workers are marked `interrupted`; tasks are deliberately not auto-replayed because repeating a side effect without inspection is unsafe. The owner chooses when to resume.
+
+Worker creation requires an explicit background-work consent checkbox. The owner's assignment is the scope of that authorization. Workers must not invent new tasks, schedule themselves, or turn the instance into a service for other users.
 
 ### Native Codex Goals
 
@@ -48,6 +59,16 @@ Official references:
 - [Codex App Server SIWC configuration](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)
 - [Accounts, sessions and token refresh](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
 - [SIWC Terms](https://openai.com/policies/sign-in-with-chatgpt-terms/)
+
+### ChatGPT plan usage
+
+Choose **Continue with ChatGPT**, not an API key. Codex App Server uses the SIWC ChatGPT-plan provider, so eligible requests consume the connected ChatGPT plan's Codex allowance and any plan credits that apply. DeltaCodex does not ask for an API key and does not configure API billing. Each worker runs as a separate thread under the one owner's connected session. Multiple active workers can consume the owner's plan allowance faster than a single chat.
+
+The local helper is a one-time setup action: it completes the browser OAuth callback, securely transfers the validated session to the server, and exits. The laptop/Chromebook does not execute tasks and does not need to remain online. The server manages access-token refresh while its process remains running. The current credential design keeps the rotating tokens in RAM only; if the DeltaCodex service process restarts or loses its session, sign in again. This intentionally favors non-persistent provider secrets over surviving a process restart.
+
+### SIWC and background-work boundary
+
+Worker creation records explicit owner consent for background work. Each dispatch is a task the owner selects for one or more workers. Workers are for the instance owner, within this connected application, and may not be used as a shared token pool, third-party service, or general-purpose API. No account pooling or unapproved task scheduling is implemented. Review the current SIWC terms and preview limitations before enabling background runs on an account.
 
 ### GitHub
 
@@ -159,7 +180,7 @@ docker compose restart deltacodex
 docker compose down
 ```
 
-Back up `codex-data`, `app-data`, and `workspace-data` for conversation/session continuity. Never include provider tokens in backups. After every container restart, reconnect ChatGPT and GitHub. The app attempts to revoke the ChatGPT refresh session during a clean shutdown, but cannot do so after a crash or power loss. GitHub authorization is not remotely revoked by the in-app disconnect action or shutdown; remove DeltaCodex access in GitHub Settings → Applications when you want to revoke that grant.
+Back up `codex-data`, `app-data`, `workspace-data`, and `dex-workspaces` for conversation, registry, direct-workspace, and worker-project continuity. Never include provider tokens in backups. After a DeltaCodex process restart, reconnect ChatGPT and GitHub. Worker threads and project directories persist, but active turns are marked interrupted and require manual resume. The app attempts to revoke the ChatGPT refresh session during a clean shutdown, but cannot do so after a crash or power loss. GitHub authorization is not remotely revoked by the in-app disconnect action or shutdown; remove DeltaCodex access in GitHub Settings → Applications when you want to revoke that grant.
 
 ## Development
 
