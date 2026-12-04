@@ -28,9 +28,10 @@ test('workspace paths reject symlinks, including symlinks that point back inside
   const outside = path.join(parent, 'outside');
   mkdirSync(root);
   mkdirSync(outside);
+  mkdirSync(path.join(root, 'internal'));
   writeFileSync(path.join(outside, 'secret.txt'), 'not for the browser');
   symlinkSync(outside, path.join(root, 'escape'));
-  symlinkSync(outside, path.join(root, 'alias'));
+  symlinkSync(path.join(root, 'internal'), path.join(root, 'alias'));
   try {
     assert.throws(() => resolveWorkspacePath(root, 'escape/secret.txt'), /Symbolic links/);
     assert.throws(() => resolveWorkspacePath(root, 'alias/secret.txt'), /Symbolic links/);
