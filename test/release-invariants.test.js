@@ -31,6 +31,12 @@ test('the browser keeps all access credentials in memory and persists only the n
   assert.match(browser, /revoke the OAuth grant in GitHub Settings/);
 });
 
+test('direct Codex sessions use the named restricted permission profile', () => {
+  assert.doesNotMatch(browser, /readOnlyAccess|workspaceWrite/);
+  assert.match(browser, /runtimeWorkspaceRoots:\['\/workspace'\]/);
+  assert.match(browser, /permissions:'dex-worker'/);
+});
+
 test('the one-time pairing secret is prompted for, not accepted as a command-line argument', () => {
   assert.match(helper, /prompt\.question\('Paste the one-time pairing code/);
   assert.doesNotMatch(helper, /'--pair'/);
