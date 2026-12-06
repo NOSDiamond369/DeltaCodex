@@ -13,6 +13,8 @@ import { resolveWorkspacePath } from './lib/workspace.js';
 import { createAgentRegistry, AGENT_ROLES } from './lib/agents.js';
 
 const VERSION = '0.4.0';
+// Bounded JWT clock skew tolerance for OpenAI-issued tokens; access-token expiry is checked strictly below.
+const JWT_CLOCK_TOLERANCE_SECONDS = 60;
 const APP_NAME = 'DeltaCodex';
 const PORT = Number(process.env.PORT || 3080);
 if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65534) throw new Error('PORT must be an integer from 1024 through 65534 (the Git helper broker uses PORT + 1).');
@@ -380,8 +382,8 @@ async function verifySiwcBundle(bundle, expectedClientId = null) {
   if (expectedClientId && clientId !== expectedClientId) throw new Error('The issued client ID does not match this host registration.');
   if (accessToken.length < 100 || refreshToken.length < 20 || idToken.length < 100 || nonce.length < 20) throw new Error('The returned OAuth credentials are incomplete.');
   const config = await getOidc();
-  const id = await jwtVerify(idToken, jwks, { issuer: config.issuer, audience: clientId, nonce });
-  const access = await jwtVerify(accessToken, jwks, { issuer: config.issuer, audience: 'https://api.openai.com/v1' });
+  const id = await jwtVerify(idToken, jwks, { issuer: config.issuer, audience: clientId, nonce, clockTolerance: JWT_CLOCK_TOLERANCE_SECONDS });
+  const access = await jwtVerify(accessToken, jwks, { issuer: config.issuer, audience: 'https://api.openai.com/v1', clockTolerance: JWT_CLOCK_TOLERANCE_SECONDS });
   if (typeof id.payload.sub !== 'string' || !id.payload.sub) throw new Error('The verified ChatGPT account identity is missing.');
   if (access.payload.client_id !== clientId || access.payload.sub !== id.payload.sub) throw new Error('The access token does not belong to this ChatGPT registration.');
   const scopeText = String(bundle.scope || access.payload.scope || '');
@@ -593,7 +595,7 @@ async function refreshCodexSession(session) {
     if (!data.access_token || !data.refresh_token) {
       throw new Error(data.error_description || data.error || 'OpenAI returned an incomplete refresh response. Sign in again.');
     }
-    const access = await jwtVerify(data.access_token, jwks, { issuer: config.issuer, audience: 'https://api.openai.com/v1' });
+    const access = await jwtVerify(data.access_token, jwks, { issuer: config.issuer, audience: 'https://api.openai.com/v1', clockTolerance: JWT_CLOCK_TOLERANCE_SECONDS });
     if (siwcSession !== session) return;
     if (access.payload.client_id !== session.clientId || access.payload.sub !== session.accountId || !access.payload.exp) throw new Error('Refreshed token identity did not match the connected account.');
     const refreshedScopes = new Set(String(data.scope || access.payload.scope || '').split(/\s+/).filter(Boolean));
