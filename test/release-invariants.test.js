@@ -74,3 +74,13 @@ test('Docker builds track the latest Codex CLI instead of pinning a release numb
   assert.doesNotMatch(dockerfile, /CODEX_VERSION|@openai\\/codex@0\\./);
   assert.doesNotMatch(compose, /CODEX_VERSION/);
 });
+
+
+test('native bootstrap installs the complete Codex release without weakening workspace isolation', () => {
+  const bootstrap = readFileSync(new URL('../scripts/bootstrap.sh', import.meta.url), 'utf8');
+  assert.match(bootstrap, /CODEX_INSTALL_ROOT=.*\/usr\/local\/lib\/deltacodex\/codex/);
+  assert.match(bootstrap, /codex-resources\/bwrap/);
+  assert.match(bootstrap, /CODEX_INSTALLER_USE_RELEASES_OPENAI_COM=false/);
+  assert.match(bootstrap, /CODEX_BIN=\$CODEX_LINK npm start/);
+  assert.doesNotMatch(bootstrap, /runtimeWorkspaceRoots|permissions\.filesystem|:root.*allow/);
+});
