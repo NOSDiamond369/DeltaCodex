@@ -11,6 +11,8 @@ const ISSUER = 'https://auth.openai.com';
 const RESOURCE = 'https://api.openai.com/v1';
 const TOKEN_ENDPOINT = `${ISSUER}/api/accounts/oauth/token`;
 const REQUIRED_SCOPES = ['openid', 'offline_access', 'resource.invoke', 'chatgpt.tokens.use.direct'];
+// Allow bounded issuer/verifier clock skew; server-side access-token expiry remains strict.
+const JWT_CLOCK_TOLERANCE_SECONDS = 60;
 let callbackServer = null;
 
 function argsFrom(argv) {
@@ -142,8 +144,8 @@ async function main() {
   const oidc = await jsonFetch(`${ISSUER}/.well-known/openid-configuration`, { headers: { Accept: 'application/json' } }, 'OpenID discovery');
   if (oidc.issuer !== ISSUER || !oidc.jwks_uri || new URL(oidc.jwks_uri).origin !== ISSUER) throw new Error('OpenAI returned unexpected identity metadata.');
   const jwks = createRemoteJWKSet(new URL(oidc.jwks_uri));
-  const id = await jwtVerify(tokenResponse.id_token, jwks, { issuer: ISSUER, audience: callback.clientId, nonce });
-  const access = await jwtVerify(tokenResponse.access_token, jwks, { issuer: ISSUER, audience: RESOURCE });
+  const id = await jwtVerify(tokenResponse.id_token, jwks, { issuer: ISSUER, audience: callback.clientId, nonce, clockTolerance: JWT_CLOCK_TOLERANCE_SECONDS });
+  const access = await jwtVerify(tokenResponse.access_token, jwks, { issuer: ISSUER, audience: RESOURCE, clockTolerance: JWT_CLOCK_TOLERANCE_SECONDS });
   if (!id.payload.sub || id.payload.sub !== access.payload.sub || access.payload.client_id !== callback.clientId) throw new Error('OpenAI token identity or client binding did not match.');
   const scopes = new Set(String(tokenResponse.scope || access.payload.scope || '').split(/\s+/).filter(Boolean));
   for (const required of REQUIRED_SCOPES) if (!scopes.has(required)) throw new Error(`Required permission was not granted: ${required}`);
