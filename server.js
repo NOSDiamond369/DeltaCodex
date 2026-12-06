@@ -165,7 +165,7 @@ writeFileSync(codexConfigPath, [
   '[permissions.dex-worker.filesystem]',
   '":root" = "deny"',
   '":minimal" = "read"',
-  '${tomlKey(CODEX_RUNTIME_ROOT)} = "read"',
+  `${tomlKey(CODEX_RUNTIME_ROOT)} = "read"`,
   '":tmpdir" = "deny"',
   '":slash_tmp" = "deny"',
   '',
