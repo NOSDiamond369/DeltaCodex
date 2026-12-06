@@ -67,3 +67,10 @@ test('the workspace access key is generated in memory and retrieved only through
   assert.doesNotMatch(compose, /APP_TOKEN/);
   assert.doesNotMatch(envExample, /^APP_TOKEN=/m);
 });
+
+
+test('Docker builds track the latest Codex CLI instead of pinning a release number', () => {
+  assert.match(dockerfile, /npm install --global @openai\\/codex@latest/);
+  assert.doesNotMatch(dockerfile, /CODEX_VERSION|@openai\\/codex@0\\./);
+  assert.doesNotMatch(compose, /CODEX_VERSION/);
+});
