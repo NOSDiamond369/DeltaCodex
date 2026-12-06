@@ -455,7 +455,7 @@ function startCodex() {
   ];
   const spawnOptions = { cwd: WORKSPACE, env: codexEnv, stdio: ['pipe', 'pipe', 'pipe'] };
   if (CODEX_UID !== null) { spawnOptions.uid = CODEX_UID; spawnOptions.gid = CODEX_GID; }
-  const current = spawn(CODEX_BIN, providerArgs, spawnOptions);
+  const current = spawn(CODEX_REAL_BIN, providerArgs, spawnOptions);
   child = current;
   const lines = readline.createInterface({ input: current.stdout });
   lines.on('line', line => {
