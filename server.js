@@ -130,8 +130,27 @@ if (existsSync(legacyAuthPath)) {
   throw new Error(`Legacy Codex credentials found at ${legacyAuthPath}. Stop the old service and remove this file before starting 0.3.0. DeltaCodex will not import or reuse persistent Codex credentials.`);
 }
 const codexConfigPath = path.join(CODEX_HOME, 'config.toml');
-// Use an app-owned, minimal configuration. Do not inherit arbitrary MCP server
-// definitions that could explicitly forward the App Server's ACCESS_TOKEN.
+// Resolve the exact live Codex release directory. Codex launches its own
+// executable from inside Bubblewrap; restricted profiles must expose that
+// runtime path read-only or bwrap cannot exec it (upstream Codex issue #29049).
+function resolveCodexExecutable(command) {
+  const candidates = command.includes(path.sep)
+    ? [path.resolve(command)]
+    : (process.env.PATH || '').split(path.delimiter).filter(Boolean).map(dir => path.join(dir, command));
+  for (const candidate of candidates) {
+    try {
+      const resolved = realpathSync(candidate);
+      if (statSync(resolved).isFile()) return resolved;
+    } catch {}
+  }
+  throw new Error(`Cannot resolve CODEX_BIN to an executable: ${command}. Set CODEX_BIN to the installed Codex executable path.`);
+}
+const CODEX_REAL_BIN = resolveCodexExecutable(CODEX_BIN);
+const CODEX_RUNTIME_ROOT = path.dirname(path.dirname(CODEX_REAL_BIN));
+const tomlKey = value => JSON.stringify(value);
+// Use an app-owned configuration. The only read exception to :root deny is
+// the exact installed Codex release directory, required for its sandbox
+// re-exec and bundled helpers. It is never writable by workers.
 writeFileSync(codexConfigPath, [
   'cli_auth_credentials_store = "ephemeral"',
   'default_permissions = "dex-worker"',
@@ -140,12 +159,13 @@ writeFileSync(codexConfigPath, [
   'goals = true',
   '',
   '[permissions.dex-worker]',
-  'description = "DeltaCodex worker isolation: only the active worker workspace is readable and writable."',
+  'description = "DeltaCodex worker isolation: active workspace writable; Codex runtime read-only."',
   'extends = ":workspace"',
   '',
   '[permissions.dex-worker.filesystem]',
   '":root" = "deny"',
   '":minimal" = "read"',
+  '${tomlKey(CODEX_RUNTIME_ROOT)} = "read"',
   '":tmpdir" = "deny"',
   '":slash_tmp" = "deny"',
   '',
