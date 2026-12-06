@@ -76,6 +76,16 @@ test('Docker builds track the latest Codex CLI instead of pinning a release numb
 });
 
 
+test('restricted worker profile exposes only the active Codex release read-only', () => {
+  assert.match(server, /function resolveCodexExecutable\(command\)/);
+  assert.match(server, /const CODEX_RUNTIME_ROOT = path\.dirname\(path\.dirname\(CODEX_REAL_BIN\)\)/);
+  assert.match(server, /\$\{tomlKey\(CODEX_RUNTIME_ROOT\)\} = "read"/);
+  assert.match(server, /":root" = "deny"/);
+  assert.match(server, /":minimal" = "read"/);
+  assert.match(server, /"\." = "write"/);
+  assert.doesNotMatch(server, /CODEX_RUNTIME_ROOT.*write/);
+});
+
 test('native bootstrap installs the complete Codex release without weakening workspace isolation', () => {
   const bootstrap = readFileSync(new URL('../scripts/bootstrap.sh', import.meta.url), 'utf8');
   assert.match(bootstrap, /CODEX_INSTALL_ROOT=.*\/usr\/local\/lib\/deltacodex\/codex/);
