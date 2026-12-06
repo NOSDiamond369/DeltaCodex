@@ -1,6 +1,5 @@
 FROM node:22-bookworm-slim
 
-ARG CODEX_VERSION=0.172.0
 ENV NODE_ENV=production \
     CODEX_HOME=/data/codex \
     APP_DATA=/data/app \
@@ -15,9 +14,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git python3 build-essential bubblewrap ripgrep passwd \
     && rm -rf /var/lib/apt/lists/*
 
+# Follow the current stable Codex CLI release at image-build time.
+# DeltaCodex integrates through app-server capability discovery, not a CLI version pin.
 RUN getent group node | grep -q ':1000:' \
     && useradd --system --uid 10001 --gid 1000 --home-dir /home/codex --shell /usr/sbin/nologin codex \
-    && npm install --global "@openai/codex@${CODEX_VERSION}" \
+    && npm install --global @openai/codex@latest \
     && npm cache clean --force
 
 WORKDIR /app
