@@ -31,6 +31,14 @@ test('the browser keeps all access credentials in memory and persists only the n
   assert.match(browser, /revoke the OAuth grant in GitHub Settings/);
 });
 
+test('SIWC JWT verification tolerates only bounded clock skew', () => {
+  assert.match(helper, /const JWT_CLOCK_TOLERANCE_SECONDS = 60/);
+  assert.equal((helper.match(/clockTolerance: JWT_CLOCK_TOLERANCE_SECONDS/g) || []).length, 2);
+  assert.match(server, /const JWT_CLOCK_TOLERANCE_SECONDS = 60/);
+  assert.equal((server.match(/clockTolerance: JWT_CLOCK_TOLERANCE_SECONDS/g) || []).length, 3);
+  assert.match(server, /access\.payload\.exp \* 1000 <= Date\.now\(\)/);
+});
+
 test('direct Codex sessions use the named restricted permission profile', () => {
   assert.doesNotMatch(browser, /readOnlyAccess|workspaceWrite/);
   assert.match(browser, /runtimeWorkspaceRoots:\['\/workspace'\]/);
