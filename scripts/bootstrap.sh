@@ -6,10 +6,8 @@ set -Eeuo pipefail
 # location so Codex's restricted bwrap namespace can resolve its companion
 # resources. It never changes Codex permission profiles or workspace roots.
 
-APP_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 CODEX_INSTALL_ROOT="${CODEX_INSTALL_ROOT:-/usr/local/lib/deltacodex/codex}"
 CODEX_LINK="${CODEX_LINK:-/usr/local/bin/codex}"
-CODEX_VERSION=""
 PACKAGE_ARCH=""
 
 fail() { printf 'DeltaCodex bootstrap: ERROR: %s\n' "$*" >&2; exit 1; }
@@ -19,10 +17,9 @@ need() { command -v "$1" >/dev/null 2>&1 || fail "Required command not found: $1
 [[ "$(uname -s)" == Linux ]] || fail "This bootstrap currently supports Linux only."
 [[ "$(id -u)" -ne 0 ]] || fail "Run as your normal user, not root."
 need curl
-need tar
-need find
 need install
 need readlink
+need node
 
 case "$(uname -m)" in
   x86_64|amd64) PACKAGE_ARCH="x86_64-unknown-linux-musl" ;;
@@ -47,7 +44,11 @@ if ! command -v codex >/dev/null 2>&1; then
     | CODEX_INSTALLER_USE_RELEASES_OPENAI_COM=false sh
 fi
 
-CODEX_LAUNCHER="$(command -v codex)"
+CODEX_LAUNCHER="$(command -v codex || true)"
+if [[ -z "$CODEX_LAUNCHER" && -x "$HOME/.local/bin/codex" ]]; then
+  CODEX_LAUNCHER="$HOME/.local/bin/codex"
+fi
+[[ -n "$CODEX_LAUNCHER" ]] || fail "Codex installer completed but no launcher was found on PATH or at ~/.local/bin/codex."
 CODEX_REAL="$(readlink -f "$CODEX_LAUNCHER")"
 [[ -x "$CODEX_REAL" ]] || fail "Codex launcher target is not executable: $CODEX_REAL"
 
